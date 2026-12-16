@@ -160,24 +160,24 @@ static void buildTop(lv_obj_t* scr) {
   lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
 
   appLbl = ui_label(t, B18, C_TEXT, g_set.appName);
-  lv_obj_set_width(appLbl, 236);
+  lv_obj_set_width(appLbl, PX(236));
   lv_label_set_long_mode(appLbl, LV_LABEL_LONG_DOT);
-  lv_obj_align(appLbl, LV_ALIGN_LEFT_MID, 18, 0);
+  lv_obj_align(appLbl, LV_ALIGN_LEFT_MID, PX(18), 0);
 
   static const char* const names[3] = { "Printers", "Filament", "History" };
   for (int i = 0; i < 3; i++) {
     lv_obj_t* b = lv_button_create(t);
     lv_obj_remove_style_all(b);
-    lv_obj_set_size(b, 100, TOP_H);
-    lv_obj_set_pos(b, 266 + i * 102, 0);
+    lv_obj_set_size(b, PX(100), TOP_H);
+    lv_obj_set_pos(b, PX(266 + i * 102), 0);
     lv_obj_set_style_bg_color(b, C_PRESSED, 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_add_event_cb(b, tabCb, LV_EVENT_CLICKED, (void*)(intptr_t)i);
     tabLbl[i] = ui_label(b, S16, C_DIM, names[i]);
     lv_obj_center(tabLbl[i]);
-    tabLine[i] = ui_box(b, 20, TOP_H - 4, 60, 4);
-    lv_obj_set_style_radius(tabLine[i], 2, 0);
+    tabLine[i] = ui_box(b, PX(20), TOP_H - PX(4), PX(60), PX(4));
+    lv_obj_set_style_radius(tabLine[i], PX(2), 0);
     lv_obj_set_style_bg_color(tabLine[i], C_GREEN, 0);
     lv_obj_set_style_bg_opa(tabLine[i], LV_OPA_COVER, 0);
     tabBtn[i] = b;
@@ -185,15 +185,15 @@ static void buildTop(lv_obj_t* scr) {
 
   // screensaver now (stays until the screen is touched)
   lv_obj_t* saverBtn = ui_icon_button(t, ICO_SAVER, I24, C_TEXT);
-  lv_obj_align(saverBtn, LV_ALIGN_RIGHT_MID, -176, 0);
+  lv_obj_align(saverBtn, LV_ALIGN_RIGHT_MID, PX(-176), 0);
   lv_obj_add_event_cb(saverBtn, [](lv_event_t*) { saver_preview(); }, LV_EVENT_CLICKED, nullptr);
 
   wifiIco = ui_label(t, I24, C_TEXT, ICO_WIFI);
-  lv_obj_align(wifiIco, LV_ALIGN_RIGHT_MID, -136, 0);
+  lv_obj_align(wifiIco, LV_ALIGN_RIGHT_MID, PX(-136), 0);
   timeLbl = ui_label(t, B20, C_TEXT, "--:--");
-  lv_obj_align(timeLbl, LV_ALIGN_RIGHT_MID, -62, 0);
+  lv_obj_align(timeLbl, LV_ALIGN_RIGHT_MID, PX(-62), 0);
   gearBtn = ui_icon_button(t, ICO_SETTINGS, I28, C_TEXT);
-  lv_obj_align(gearBtn, LV_ALIGN_RIGHT_MID, -10, 0);
+  lv_obj_align(gearBtn, LV_ALIGN_RIGHT_MID, PX(-10), 0);
   lv_obj_add_event_cb(gearBtn, gearCb, LV_EVENT_CLICKED, nullptr);
 
   titleRight = ui_box(t, 0, 0, 1, 1);   // page buttons now live in the pages themselves
@@ -320,7 +320,7 @@ void ui_init() {
   lv_obj_set_size(content, CONTENT_W, CONTENT_H);
   lv_obj_set_scroll_dir(content, LV_DIR_VER);
   lv_obj_set_scrollbar_mode(content, LV_SCROLLBAR_MODE_OFF);
-  lv_obj_set_style_pad_bottom(content, 12, 0);
+  lv_obj_set_style_pad_bottom(content, PX(12), 0);
   saver_build();
   // brightness layer: on top of everything, transparent for touches
   dimLayer = ui_box(lv_layer_sys(), 0, 0, SCREEN_W, SCREEN_H);

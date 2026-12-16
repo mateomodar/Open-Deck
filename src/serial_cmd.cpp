@@ -22,6 +22,8 @@
 //   backup        write the SD backup now
 //   tap X Y [ms]  simulated finger press at X, Y (screen pixels, default 120 ms)
 //   mem           free memory and the lowest free stack of the UI task so far
+//   bench         time 10 full-screen redraws (render, wait for the frame swap)
+//   pclk [MHz]    show / set the panel pixel clock until restart (7B picture jumps: try 16-30)
 //   demo 1|0      switch test mode on / off (restarts)
 //   docs 1|0      plain top bar (name "Open Deck", no TEST MODE mark) until restart
 //   hold N        test mode: stop cycling, printer i shows state (i + N) % 8; "hold -1" cycles again
@@ -237,6 +239,12 @@ static void runCommand(char* cmd) {
                   heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                   heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
                   (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+  }
+  else if (!strcmp(cmd, "bench")) ui_bench("full");
+  else if (!strcmp(cmd, "pclk")) {
+    if (n >= 8 && n <= 40) board_set_pclk((uint32_t)n * 1000000);
+    Serial.printf("#PCLK %lu Hz, picture corrections so far: %lu\n", (unsigned long)board_pclk(),
+                  (unsigned long)board_resync_count());
   }
   else if (!strcmp(cmd, "docs")) { g_docShots = n != 0; ui_rebuild_printers(); }
   else if (!strcmp(cmd, "hold") && g_demo) demo_hold(n);

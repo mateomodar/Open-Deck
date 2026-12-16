@@ -6,6 +6,7 @@
 #include <freertos/semphr.h>
 #include <math.h>
 #include "config.h"
+#include "board.h"   // PX(), g_pixAspect (screen size of this board)
 
 enum JobState : uint8_t { ST_UNKNOWN, ST_IDLE, ST_PREPARE, ST_RUNNING, ST_PAUSE, ST_FINISH, ST_FAILED };
 enum ConnState : uint8_t { CONN_NONE, CONN_OFFLINE, CONN_CONNECTING, CONN_ONLINE, CONN_AUTH };
@@ -223,13 +224,15 @@ bool net_wifi_connected();
 
 // ---- thumb.cpp ----
 // The 7" panel's pixels are not square: 154.2 x 85.9 mm for 800 x 480 pixels, so a pixel is
-// 0.193 mm wide but only 0.179 mm high. Round things and images are drawn this much narrower.
-#define PIX_ASPECT 0.9286f
+// 0.193 mm wide but only 0.179 mm high (7B, 1024 x 600: 0.151 x 0.143 mm). Round things and
+// images are drawn this much narrower. Set by board_init (g_pixAspect, board.cpp).
+#define PIX_ASPECT g_pixAspect
 #define TW(h) ((int)((h) * PIX_ASPECT + 0.5f))   // width in pixels that looks as wide as h is high
 
-#define THUMB_S 92     // inside the progress ring
-#define THUMB_F 150    // finished card
-#define THUMB_L 210
+// preview image heights (7B: 1.25 times bigger, see PX in board.h)
+#define THUMB_S PX(92)     // inside the progress ring
+#define THUMB_F PX(150)    // finished card
+#define THUMB_L PX(210)
 void thumb_start();
 // UI side: returns true when a new image set is ready for this slot.
 // small/large are ARGB8888 buffers (PSRAM) owned by the caller afterwards; either may be null (= no image).

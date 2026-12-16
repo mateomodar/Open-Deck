@@ -8,7 +8,7 @@ Commands: see src/serial_cmd.cpp (tab N, detail N, filament N, close, saver, dem
 Needs pyserial (pip install pyserial). Only Python's standard library otherwise.
 
 The panel's pixels are about 7 % wider than high, so the picture is stretched to
-862 x 480 to look like the real screen. Pass --raw for the plain 800 x 480 pixels.
+862 x 480 to look like the real screen (7B: 1077 x 600). Pass --raw for the plain pixels.
 """
 import base64
 import struct
@@ -18,7 +18,8 @@ import zlib
 
 import serial
 
-PIX_ASPECT = 0.9286   # pixel height / width of the panel (same as in the firmware)
+PIX_ASPECT = 0.9286   # pixel height / width of the panel (same as g_pixAspect in the firmware)
+PIX_ASPECT_7B = 0.951  # ESP32-S3-Touch-LCD-7B (1024 x 600)
 
 
 def unpack(data, count):
@@ -160,7 +161,7 @@ def main():
         command(port, c)
     px, w, h = shot(port)
     port.close()
-    out_w = w if "--raw" in sys.argv else round(w / PIX_ASPECT)
+    out_w = w if "--raw" in sys.argv else round(w / (PIX_ASPECT_7B if w == 1024 else PIX_ASPECT))
     write_png(out, to_rgb(px, w, h, out_w), out_w, h)
     print(f"saved {out} ({out_w} x {h})")
 
