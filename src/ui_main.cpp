@@ -127,6 +127,7 @@ bool ui_active_tray(const PrinterState& s, int& ams, int& slot) {
   int tn = s.trayNow;
   if (tn >= 0 && tn < 16)    { ams = tn / 4; slot = tn % 4; return true; }
   if (tn >= 128 && tn < 136) { ams = tn; slot = 0; return true; }
+  if (tn >= AMS_TOOLHEADS && tn < AMS_TOOLHEADS + 16) { ams = AMS_TOOLHEADS; slot = tn - AMS_TOOLHEADS; return true; }
   if (tn == 254)             { ams = 254; slot = 0; return true; }
   return false;
 }
@@ -140,6 +141,7 @@ void ui_tray_text(const PrinterState& s, char* out, size_t n, uint32_t& color, b
     if (s.trays[i].ams == ams && s.trays[i].slot == slot) color = s.trays[i].color;
   if (ams >= 254)      snprintf(out, n, "Ext");
   else if (ams >= 128) snprintf(out, n, "HT%d", ams - 127);
+  else if (ams == AMS_TOOLHEADS) snprintf(out, n, "T%d", slot + 1);
   else if (ams < 4)    snprintf(out, n, "%c%d", 'A' + ams, slot + 1);
   else                 snprintf(out, n, "%d", slot + 1);
 }

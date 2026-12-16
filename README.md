@@ -56,8 +56,8 @@ Hardware: **Waveshare ESP32-S3-Touch-LCD-7** (800×480 touch, ESP32-S3, 16 MB fl
 - A **drawing of the printer** when it is idle, one per model (Bambu Lab, Creality, Prusa, Snapmaker U1, generic Klipper, Elegoo Centauri / Neptune / Saturn / Mars, Anycubic Kobra / Kobra S1 / Photon) or a fun one (Open Deck logo, smiley). Chosen automatically from the model, or by hand.
 
 **Details and control**
-- Detail page: nozzle, bed and chamber temperature, fans, print speed (4 steps), light, pause / resume / stop.
-- Loaded filament colors; **Filament page** with all AMS slots of a printer.
+- Detail page: nozzle, bed and chamber temperature, fans, print speed (4 steps), light (Klipper: an LED or pin named light / lamp), pause / resume / stop.
+- Loaded filament colors; **Filament page** with all AMS slots of a printer (Snapmaker U1: the spool of each toolhead).
 - **Camera snapshot** for printers with a snapshot camera (Bambu A1 / P1, Creality K1 series, Prusa with a camera on PrusaLink, Klipper webcams that offer a JPEG snapshot).
 - **History** of finished and failed prints with **statistics**: number of prints, success rate, print time, per printer.
 
