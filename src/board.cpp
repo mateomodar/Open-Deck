@@ -5,6 +5,8 @@
 #include <esp_lcd_panel_ops.h>
 #include <esp_heap_caps.h>
 #include <esp_cpu.h>
+#include "src/display/lv_display_private.h"   // invalid areas of the frame being drawn
+#include "src/misc/lv_area_private.h"         // lv_area_diff
 
 // ---------------------------------------------------------------------
 //  Pins (from the Waveshare schematic / demo code)
@@ -17,7 +19,7 @@
 //   ESP32-S3-Touch-LCD-7   800 x 480, CH422G IO expander
 //   ESP32-S3-Touch-LCD-7B  1024 x 600, other IO expander (register protocol at 0x24),
 //                          panel power on EXIO6. Same display, touch and SD pins.
-//                          The 800 x 480 interface is shown in the middle of the panel.
+//                          The interface is drawn 1.25 times bigger (PX in board.h).
 // CH422G (7): the I2C address is the command: 0x24 = mode, 0x38 = outputs EXIO0-7
 #define CH422_MODE  0x24
 #define CH422_OUT   0x38
@@ -36,9 +38,13 @@ static esp_lcd_panel_handle_t panel = nullptr;
 static uint8_t exio = 0;
 static uint8_t gtAddr = 0x5D;
 
-// panel size and where the 800 x 480 interface sits on it
+// panel size = screen size
 static bool is7B = false;
-static int  PW = SCREEN_W, PH = SCREEN_H, OX = 0, OY = 0;
+int   g_screenW = 800, g_screenH = 480;
+int   g_px256 = 256;
+float g_pixAspect = 0.9286f;   // 7: 0.193 / 0.179 mm
+#define PW g_screenW
+#define PH g_screenH
 
 bool board_is_7b() { return is7B; }
 
@@ -121,15 +127,9 @@ static void touchRead(lv_indev_t*, lv_indev_data_t* data) {
     if (n > 0 && n <= 5) {
       uint8_t p[4];
       if (gtRead(0x8150, p, 4)) {
-        // panel coordinates -> interface (7B: the interface sits in the middle of the panel)
-        int px = (p[0] | (p[1] << 8)) - OX, py = (p[2] | (p[3] << 8)) - OY;
-        if (px >= 0 && py >= 0 && px < SCREEN_W && py < SCREEN_H) {
-          x = px;
-          y = py;
-          down = true;
-        } else {
-          down = false;   // touch on the black border
-        }
+        x = min((int)(p[0] | (p[1] << 8)), SCREEN_W - 1);
+        y = min((int)(p[2] | (p[3] << 8)), SCREEN_H - 1);
+        down = true;
       }
     } else {
       down = false;
@@ -188,8 +188,13 @@ void board_fake_touch(int x, int y, uint32_t ms) {
 #define DRAW_LINES   16     // LVGL draw buffers (2 x 25 KB internal RAM)
 // bounce buffers 2 x 16 KB internal RAM: 7: 10 lines of 800, 7B: 8 lines of 1024 (600 / 8 = 75 blocks)
 static int      bounceLines = 10;
-// 7: 14 MHz = 34 frames/s, less PSRAM load than 16 MHz. 7B: Waveshare's value (about 33 frames/s)
+// 7: 14 MHz = 34 frames/s, less PSRAM load than 16 MHz.
+// 7B: Waveshare's demo uses 30 MHz (33 frames/s). With 1024 pixels per line that needs about
+//   44 MB/s from PSRAM during a line, against 27 MB/s on the 7; every redraw (CPU writes to
+//   PSRAM) then made a bounce buffer refill late and the picture jumped down by one block for
+//   a frame. 20 MHz (22 frames/s) needs about 30 MB/s, close to the 7. Serial "pclk N" to try others.
 static uint32_t pclkHz = 14 * 1000 * 1000;
+static int      lineClocks = 0;   // pixel clocks per line incl. porches (set in panelInit)
 
 static SemaphoreHandle_t vsyncSem;
 static volatile uint8_t  resyncFrames = 0;
@@ -200,11 +205,11 @@ static volatile uint8_t  offFrames = 0;
 static volatile uint32_t resyncCount = 0;
 static volatile int32_t  lastD = 0, minD = INT32_MAX, maxD = INT32_MIN;
 static int32_t           learnWin[8];
-static uint8_t           learnN = 0;
+static volatile uint8_t  learnN = 0;
 static uint16_t          framesSinceFix = 0xFFFF;
 static uint8_t           quickFixes = 0;
 // half a block in CPU cycles (240 MHz): lines * (width + porches) / pclk / 2 (set in panelInit)
-static int32_t SHIFT_THRESHOLD = 0;
+static volatile int32_t SHIFT_THRESHOLD = 0;
 
 void board_resync() { resyncFrames = 1; }
 uint32_t board_resync_count() { return resyncCount; }
@@ -309,7 +314,7 @@ static void panelInit() {
   cfg.bits_per_pixel = 16;
   cfg.num_fbs = 2;
   cfg.bounce_buffer_size_px = USE_BOUNCE ? PW * bounceLines : 0;
-  int lineClocks = PW + cfg.timings.hsync_pulse_width + cfg.timings.hsync_back_porch + cfg.timings.hsync_front_porch;
+  lineClocks = PW + cfg.timings.hsync_pulse_width + cfg.timings.hsync_back_porch + cfg.timings.hsync_front_porch;
   SHIFT_THRESHOLD = (int32_t)(240e6 * bounceLines * lineClocks / (double)pclkHz / 2);
   cfg.psram_trans_align = 64;
   cfg.hsync_gpio_num = 46;
@@ -357,32 +362,75 @@ static void refrStartCb(lv_event_t*) { tRefrStart = micros(); }
 //    into PSRAM was the bottleneck).
 //  - Two frame buffers in PSRAM: strips are copied into the hidden one ("back"). At the
 //    end of a refresh the panel switches to it at the next frame start, so a moving
-//    object never tears. Then the changed areas are copied into the other buffer too,
-//    so both stay identical.
+//    object never tears. The other buffer then lacks the areas just drawn: they are copied
+//    over at the start of the next refresh, but only the parts that refresh does not draw
+//    again anyway (scrolling, page changes redraw the same area: nothing to copy).
 //  - The copy is done here line by line with clipping to the screen (the ESP-IDF copy
 //    function used a wrong line width for areas cut at the screen edge).
 // ---------------------------------------------------------------------
 #define MAX_DIRTY 48
 static uint8_t*  fbs[2];
 static uint8_t   back = 1;                // buffer not on screen
-static lv_area_t dirty[MAX_DIRTY];
+static lv_area_t dirty[MAX_DIRTY];        // drawn in this refresh
 static uint8_t   dirtyCount = 0;
 static bool      dirtyAll = false;
+static lv_area_t stale[MAX_DIRTY];        // drawn in the last refresh, missing in fbs[back]
+static uint8_t   staleCount = 0;
+static bool      staleAll = false;
 
-// picture currently on screen (RGB565, top left of the interface; one line = board_screen_stride()
-// pixels); only valid between LVGL refreshes
-const uint16_t* board_screen_pixels() { return (const uint16_t*)fbs[back ^ 1] + (size_t)OY * PW + OX; }
+// picture currently on screen (RGB565; one line = board_screen_stride() pixels); only valid
+// between LVGL refreshes
+const uint16_t* board_screen_pixels() { return (const uint16_t*)fbs[back ^ 1]; }
 int board_screen_stride() { return PW; }
 
-// interface coordinates -> frame buffer (7B: offset into the middle of the panel)
 static void copyRect(uint8_t* dst, const uint8_t* src, int srcStride, int x1, int y1, int x2, int y2) {
   int w = (x2 - x1 + 1) * 2;
   for (int y = y1; y <= y2; y++)
-    memcpy(dst + ((size_t)(y + OY) * PW + x1 + OX) * 2, src + (size_t)(y - y1) * srcStride, w);
+    memcpy(dst + ((size_t)y * PW + x1) * 2, src + (size_t)(y - y1) * srcStride, w);
+}
+
+// Bring fbs[back] up to date with the frame on screen, except where the refresh that is
+// starting now draws anyway (its invalid areas are final once the first strip is flushed).
+static void syncBack(lv_display_t* disp) {
+  const lv_area_t full = { 0, 0, (int32_t)SCREEN_W - 1, (int32_t)SCREEN_H - 1 };
+  if (staleAll) { stale[0] = full; staleCount = 1; }
+  uint8_t* front = fbs[back ^ 1];
+  for (uint8_t i = 0; i < staleCount; i++) {
+    // subtract the areas being redrawn; work list of what is left
+    lv_area_t work[32];
+    int n = 1;
+    work[0] = stale[i];
+    for (uint32_t k = 0; k < disp->inv_p && n > 0; k++) {
+      if (disp->inv_area_joined[k]) continue;
+      lv_area_t next[32];
+      int m = 0;
+      for (int w = 0; w < n; w++) {
+        lv_area_t parts[4];
+        int8_t c = lv_area_diff(parts, &work[w], &disp->inv_areas[k]);
+        if (c < 0) { parts[0] = work[w]; c = 1; }     // no overlap: keep as is
+        if (m + c > 32) { m = -1; break; }            // too fragmented: copy what is left
+        for (int8_t j = 0; j < c; j++) next[m++] = parts[j];
+      }
+      if (m < 0) break;
+      memcpy(work, next, sizeof(lv_area_t) * m);
+      n = m;
+    }
+    for (int w = 0; w < n; w++) {
+      const lv_area_t& d = work[w];
+      copyRect(fbs[back], front + ((size_t)d.y1 * PW + d.x1) * 2, PW * 2, d.x1, d.y1, d.x2, d.y2);
+    }
+  }
+  staleCount = 0;
+  staleAll = false;
 }
 
 static void flushCb(lv_display_t* disp, const lv_area_t* a, uint8_t* px) {
   uint32_t t = micros();
+  static bool firstStrip = true;
+  if (firstStrip) {
+    firstStrip = false;
+    syncBack(disp);
+  }
   int srcW = lv_area_get_width(a);
   // clip to the screen
   int x1 = max((int)a->x1, 0), y1 = max((int)a->y1, 0);
@@ -403,26 +451,30 @@ static void flushCb(lv_display_t* disp, const lv_area_t* a, uint8_t* px) {
       pendingFb = nullptr;
       esp_lcd_panel_draw_bitmap(panel, 0, 0, PW, PH, fbs[back]);
     }
-    // bring the other buffer up to date
-    uint8_t front = back;
+    // the other buffer lacks what was just drawn: copied at the start of the next refresh
     back ^= 1;
-    if (dirtyAll) {
-      memcpy(fbs[back], fbs[front], (size_t)PW * PH * 2);
-    } else {
-      for (uint8_t i = 0; i < dirtyCount; i++) {
-        const lv_area_t& d = dirty[i];
-        copyRect(fbs[back], fbs[front] + ((size_t)(d.y1 + OY) * PW + d.x1 + OX) * 2, PW * 2, d.x1, d.y1, d.x2, d.y2);
-      }
-    }
+    memcpy(stale, dirty, sizeof(lv_area_t) * dirtyCount);
+    staleCount = dirtyCount;
+    staleAll = dirtyAll;
     dirtyCount = 0;
     dirtyAll = false;
+    firstStrip = true;
     perfWait = micros() - w0;
   }
   lv_display_flush_ready(disp);
 }
 static uint32_t tickCb() { return millis(); }
 
-void board_set_pclk(uint32_t hz) { pclkHz = hz; esp_lcd_rgb_panel_set_pclk(panel, hz); }
+void board_set_pclk(uint32_t hz) {
+  pclkHz = hz;
+  esp_lcd_rgb_panel_set_pclk(panel, hz);
+  // the block time changed: new threshold, learn the in-sync timing again
+  SHIFT_THRESHOLD = (int32_t)(240e6 * bounceLines * lineClocks / (double)pclkHz / 2);
+  baseline = -1;
+  learnN = 0;
+  settle = 8;
+}
+uint32_t board_pclk() { return pclkHz; }
 
 // ---------------------------------------------------------------------
 static bool i2cAck(uint8_t addr) {
@@ -449,12 +501,12 @@ static void detectBoard() {
   Serial.printf("Board: ESP32-S3-Touch-LCD-%s (touch reports %d x %d, CH422G %s, 0x24 %s)\n", is7B ? "7B" : "7", tx, ty,
                 ch422 ? "yes" : "no", iox ? "yes" : "no");
   if (is7B) {
-    PW = 1024;
-    PH = 600;
-    OX = (PW - SCREEN_W) / 2;
-    OY = (PH - SCREEN_H) / 2;
+    g_screenW = 1024;
+    g_screenH = 600;
+    g_px256 = 320;                    // 600 / 480 = 1.25 (1024 / 800 = 1.28: 24 pixels more width)
+    g_pixAspect = 0.951f;             // 0.1506 / 0.1432 mm
     bounceLines = 8;
-    pclkHz = 30 * 1000 * 1000;
+    pclkHz = 20 * 1000 * 1000;
   }
 }
 
@@ -481,7 +533,8 @@ void board_init() {
   lv_init();
   lv_tick_set_cb(tickCb);
   lv_display_t* disp = lv_display_create(SCREEN_W, SCREEN_H);
-  const size_t bytes = SCREEN_W * DRAW_LINES * 2;
+  // 7B: fewer lines of 1024 pixels, same internal RAM as on the 7
+  const size_t bytes = SCREEN_W * (is7B ? DRAW_LINES * 3 / 4 : DRAW_LINES) * 2;
   void* b1 = heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   void* b2 = heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!b1 || !b2) {   // fallback: slower, but works
@@ -496,7 +549,7 @@ void board_init() {
   ESP_ERROR_CHECK(esp_lcd_rgb_panel_get_frame_buffer(panel, 2, &f0, &f1));
   fbs[0] = (uint8_t*)f0;
   fbs[1] = (uint8_t*)f1;
-  memset(fbs[0], 0, (size_t)PW * PH * 2);   // 7B: the border around the interface stays black
+  memset(fbs[0], 0, (size_t)PW * PH * 2);
   memset(fbs[1], 0, (size_t)PW * PH * 2);
   lv_display_set_flush_cb(disp, flushCb);
   lv_display_add_event_cb(disp, refrStartCb, LV_EVENT_REFR_START, nullptr);

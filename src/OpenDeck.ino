@@ -106,24 +106,7 @@ void setup() {
   ui_init();
   lv_timer_handler();
   board_backlight(true);
-  {   // drawing speed: full-screen redraws (what scrolling costs at most)
-    auto bench = [](const char* what) {
-      uint32_t t0 = millis();
-      for (int i = 0; i < 10; i++) {
-        lv_obj_invalidate(lv_screen_active());
-        lv_refr_now(nullptr);
-      }
-      uint32_t ms = (millis() - t0) / 10;
-      uint32_t r, w;
-      board_perf(r, w);
-      Serial.printf("Redraw %-12s %lu ms, render %lu us, swap+wait %lu us\n", what, (unsigned long)ms, (unsigned long)r,
-                    (unsigned long)w);
-    };
-    bench("full");
-    lv_obj_t* scr = lv_screen_active();
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < n; i++) lv_obj_remove_flag(lv_obj_get_child(scr, i), LV_OBJ_FLAG_HIDDEN);
-  }
+  ui_bench("full");
 
   if (g_demo) {
     demo_tick();
@@ -148,6 +131,20 @@ void setup() {
   thumb_start();
   Serial.printf("Free internal %u, PSRAM %u\n", heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}
+
+// drawing speed: full-screen redraws (what scrolling costs at most); also serial "bench"
+void ui_bench(const char* what) {
+  uint32_t t0 = millis();
+  for (int i = 0; i < 10; i++) {
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(nullptr);
+  }
+  uint32_t ms = (millis() - t0) / 10;
+  uint32_t r, w;
+  board_perf(r, w);
+  Serial.printf("Redraw %-12s %lu ms, render %lu us, swap+wait %lu us\n", what, (unsigned long)ms, (unsigned long)r,
+                (unsigned long)w);
 }
 
 void loop() {

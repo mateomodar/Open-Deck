@@ -1,8 +1,8 @@
 #pragma once
-// Fonts are rendered at runtime from the embedded TTF files (LVGL Tiny TTF),
-// so any size works and umlauts are included.
-//   Text:  Inter Medium / SemiBold / Bold, Latin subset (SIL Open Font License)
-//   Icons: Google Material Icons (Apache License 2.0)
+// Text: Inter Medium / SemiBold / Bold, Latin subset (SIL Open Font License), pre-rendered
+//   with hinting in the sizes of the 7 and the 7B (tools/make_fonts.sh -> src/fonts_px/).
+// Icons: Google Material Icons (Apache License 2.0), rendered at runtime from the TTF
+//   (LVGL Tiny TTF), so any size works.
 // Every text font falls back to the icon font, so icons can sit inside text.
 #include <lvgl.h>
 

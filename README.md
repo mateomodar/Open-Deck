@@ -80,7 +80,7 @@ Hardware: **Waveshare ESP32-S3-Touch-LCD-7** (800×480 touch, ESP32-S3, 16 MB fl
 ## What you need
 
 - **Waveshare ESP32-S3-Touch-LCD-7** and a USB-C **data** cable (port labelled **UART**).
-- **ESP32-S3-Touch-LCD-7B (beta, untested):** the same firmware recognizes the 7B (1024 × 600) at start and shows the 800 × 480 interface in the middle of the screen with a black border. Written from Waveshare's 7B documentation and demo code, not tested on the board yet. Flash it over the port **USB TO UART**; if the installer reports "Failed to initialize", try the other position of the UART switch, or hold **BOOT**, press **RESET**, release **BOOT** and connect again. The case is made for the 7.
+- **ESP32-S3-Touch-LCD-7B (beta):** the same firmware recognizes the 7B (1024 × 600) at start and draws the interface 1.25 times bigger, on the whole screen. Tested on the board; no backlight dimming yet. Flash it over the port **USB TO UART**; if the installer reports "Failed to initialize", try the other position of the UART switch, or hold **BOOT**, press **RESET**, release **BOOT** and connect again. The case is made for the 7.
 - Chrome or Edge on a computer (for the web installer).
 - Optional: a microSD card (FAT32) for backgrounds, preview cache and backups.
 - Per printer:
@@ -208,6 +208,7 @@ The file holds no personal data: WiFi and printers are entered on the touchscree
 | `src/camera.cpp` | camera snapshots |
 | `src/storage.cpp`, `src/backup.cpp`, `src/sdcard.cpp` | settings in NVS flash, SD backup, SD card |
 | `src/ui_*.cpp`, `src/saver.cpp`, `src/ui_theme.cpp` | user interface, screensaver, looks |
+| `src/fonts_px/`, `tools/make_fonts.sh` | text fonts, pre-rendered with hinting for the 7 and the 7B (regenerate with the script) |
 | `src/printer_art.cpp` | drawn printer pictures and icons |
 | `src/serial_cmd.cpp`, `tools/screenshot.py` | USB commands and screenshots (testing, documentation) |
 | `web/`, `.github/workflows/build.yml` | web installer; GitHub build and release |
@@ -225,11 +226,11 @@ python tools/screenshot.py COM8 detail.png "detail 0"
 
 Commands that can run before the picture is taken, or in any serial monitor:
 - `tab 0`–`tab 3`, `detail N`, `filament N`, `edit N`, `add`, `name`, `saver`, `close`, `scroll Y`
-- `tap X Y` (simulated touch), `mem` (memory and stack)
+- `tap X Y` (simulated touch), `mem` (memory and stack), `bench` (redraw time), `pclk N` (panel clock in MHz)
 - test mode: `demo 1|0`, `docs 1` (plain top bar), `hold N` (fixed sample states)
 - `theme N`, `set bright|nmode|nfrom|nto|sbg …`, `backup`
 
-The full list is at the top of `src/serial_cmd.cpp`. Pictures are stretched to 862×480 because the panel's pixels are not square.
+The full list is at the top of `src/serial_cmd.cpp`. Pictures are stretched to 862×480 (7B: 1077×600) because the panel's pixels are not square.
 
 ### Releases
 

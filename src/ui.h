@@ -47,10 +47,12 @@ const char* theme_name(uint8_t id);
 #define C_HEADER    C_SIDEBAR
 
 // ---------------------------------------------------------------------
-//  Layout: top bar (name, tabs, clock, settings), content below
+//  Layout: top bar (name, tabs, clock, settings), content below.
+//  All sizes in the UI code are written for the 7 (800 x 480) and go through PX() (board.h),
+//  which makes them 1.25 times bigger on the 7B. Functions take screen pixels (already PX).
 // ---------------------------------------------------------------------
 #define SIDEBAR_W  0
-#define TOP_H      56
+#define TOP_H      PX(56)
 #define CONTENT_X  SIDEBAR_W
 #define CONTENT_Y  TOP_H
 #define CONTENT_W  (SCREEN_W - SIDEBAR_W)
@@ -163,6 +165,7 @@ bool ui_night_now();                 // night mode time window active
 
 // ---- serial commands (serial_cmd.cpp) ----
 void serial_cmd_poll();
+void ui_bench(const char* what);   // time full-screen redraws (OpenDeck.ino; serial "bench")
 extern bool g_docShots;   // "docs" command: clean top bar for documentation screenshots
 
 // ---- setup (ui_setup.cpp) ----

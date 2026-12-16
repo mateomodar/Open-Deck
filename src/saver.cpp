@@ -10,11 +10,12 @@
 #include <freertos/idf_additions.h>
 #include <esp_random.h>
 
-#define CLOCK_Y    112
-#define DATE_Y     296
-#define DIVIDER_Y  330
-#define PILL_Y     418
-#define PILL_H     46
+// layout of the 7 design, PX() makes it 1.25 times bigger on the 7B
+#define CLOCK_Y    PX(112)
+#define DATE_Y     PX(296)
+#define DIVIDER_Y  PX(330)
+#define PILL_Y     PX(418)
+#define PILL_H     PX(46)
 #define N_BIG      8      // large, slow, soft particles
 #define N_PART     24     // all particles (the rest are smaller and brighter)
 
@@ -121,7 +122,7 @@ static bool photoLoad() {
     PhotoDec d = { jpg, len, 0, out, 1, 0, 0 };
     JDEC jd;
     if (jd_prepare(&jd, photoIn, pool, 8192, &d) == JDR_OK) {
-      // screen in "square units": 800 px are 861 units wide (the pixels are wider than high)
+      // screen in "square units": 800 px are 861 units wide on the 7 (the pixels are wider than high)
       float sw = SCREEN_W / PIX_ASPECT, sh = SCREEN_H;
       float k = fmaxf(sw / jd.width, sh / jd.height);   // cover: units per source pixel
       int sc = 0;   // TJpgDec pre-scaling 1/1 .. 1/8 while the result stays at least screen size
@@ -163,6 +164,7 @@ static bool photoLoad() {
 // opens, freed when it closes): decoding a preview image needs ~2-3 MB PSRAM in one piece.
 #define SPR_SUB 4
 struct SpriteSet { int h, sub; float core, glow, glowA; lv_image_dsc_t dsc[2][SPR_SUB * SPR_SUB]; };
+// h: 7 design size, set to screen pixels (PX) in saver_build
 static SpriteSet sprBig   = { 56, 2, 0.07f, 0.55f, 0.55f, {} };
 static SpriteSet sprSmall = { 30, 4, 0.12f, 0.50f, 0.50f, {} };
 
@@ -214,10 +216,10 @@ static void resetParticle(Particle& p, bool anyY) {
   bool big = p.set == &sprBig;
   p.x = frand() * SCREEN_W;
   p.y = anyY ? frand() * SCREEN_H : SCREEN_H + p.set->h;
-  p.vy = big ? -(0.08f + frand() * 0.12f) : -(0.14f + frand() * 0.24f);   // pixels per frame (25/s)
+  p.vy = PXF(big ? -(0.08f + frand() * 0.12f) : -(0.14f + frand() * 0.24f));   // pixels per frame (25/s)
   p.ph = frand() * 6.28f;
   p.fr = 0.006f + frand() * 0.014f;
-  p.amp = big ? 0.12f + frand() * 0.2f : 0.15f + frand() * 0.3f;
+  p.amp = PXF(big ? 0.12f + frand() * 0.2f : 0.15f + frand() * 0.3f);
   p.alpha = big ? 0.30f + frand() * 0.30f : 0.45f + frand() * 0.45f;
   p.pulse = frand() * 6.28f;
 }
@@ -242,6 +244,8 @@ static lv_obj_t* lbl(lv_obj_t* p, const lv_font_t* f, lv_color_t c) {
 }
 
 void saver_build() {
+  sprBig.h = PX(56);
+  sprSmall.h = PX(30);
   root = ui_box(lv_layer_sys(), 0, 0, SCREEN_W, SCREEN_H);
   lv_obj_add_flag(root, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_bg_color(root, lv_color_hex(0x020406), 0);
@@ -263,7 +267,7 @@ void saver_build() {
 
   // glowing divider under the date: cyan in the middle, fading out to both sides
   for (int side = 0; side < 2; side++) {
-    lv_obj_t* d = ui_box(root, side ? SCREEN_W / 2 : SCREEN_W / 2 - 170, DIVIDER_Y, 170, 2);
+    lv_obj_t* d = ui_box(root, side ? SCREEN_W / 2 : SCREEN_W / 2 - PX(170), DIVIDER_Y, PX(170), PX(2));
     lv_obj_set_style_bg_color(d, side ? lv_color_hex(0x22D3EE) : lv_color_hex(0x10B981), 0);
     lv_obj_set_style_bg_grad_color(d, side ? lv_color_hex(0x10B981) : lv_color_hex(0x22D3EE), 0);
     lv_obj_set_style_bg_grad_dir(d, LV_GRAD_DIR_HOR, 0);
@@ -287,17 +291,17 @@ void saver_build() {
   mm = lbl(root, B120, lv_color_white());
   ss = lbl(root, S18, lv_color_hex(0x67C8D8));
   for (int i = 0; i < 2; i++) {
-    dots[i] = ui_box(root, 0, 0, TW(16), 16);
+    dots[i] = ui_box(root, 0, 0, TW(PX(16)), PX(16));
     lv_obj_set_style_radius(dots[i], LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(dots[i], lv_color_hex(0x22D3EE), 0);
     lv_obj_set_style_bg_opa(dots[i], LV_OPA_COVER, 0);
     lv_obj_remove_flag(dots[i], LV_OBJ_FLAG_CLICKABLE);
   }
   date = lbl(root, S14, lv_color_hex(0xB4BEC8));
-  lv_obj_set_style_text_letter_space(date, 4, 0);
+  lv_obj_set_style_text_letter_space(date, PX(4), 0);
 
   // room for a second row above (5-8 printers)
-  pillRow = ui_box(root, 0, PILL_Y - 50 - (PILL_H + 8), SCREEN_W, PILL_H * 3 + 76);
+  pillRow = ui_box(root, 0, PILL_Y - PX(50) - (PILL_H + PX(8)), SCREEN_W, PILL_H * 3 + PX(76));
   lv_obj_remove_flag(pillRow, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(root, LV_OBJ_FLAG_HIDDEN);
 
@@ -313,15 +317,23 @@ void saver_build() {
 static void layoutClock() {
   lv_obj_update_layout(root);
   int wh = lv_obj_get_width(hh), wm = lv_obj_get_width(mm), wsec = lv_obj_get_width(ss);
-  int gap = TW(16) + 26;
-  int total = wh + gap + wm + 10 + wsec;
+  int gap = TW(PX(16)) + PX(26);
+  int total = wh + gap + wm + PX(10) + wsec;
   int x = (SCREEN_W - total) / 2;
-  lv_obj_set_pos(hh, x, CLOCK_Y);
-  int cx = x + wh + gap / 2 - TW(16) / 2;
-  lv_obj_set_pos(dots[0], cx, CLOCK_Y + 44);
-  lv_obj_set_pos(dots[1], cx, CLOCK_Y + 100);
-  lv_obj_set_pos(mm, x + wh + gap, CLOCK_Y);
-  lv_obj_set_pos(ss, x + wh + gap + wm + 10, CLOCK_Y + 118);
+  // The dots and seconds are placed for digits whose top is 28 px below CLOCK_Y (7 design).
+  // Where the digits sit inside the label depends on the font's line metrics: move the
+  // labels so the top of the digits lands there.
+  const lv_font_t* f = lv_obj_get_style_text_font(hh, 0);
+  lv_font_glyph_dsc_t g;
+  int digitTop = 0;
+  if (lv_font_get_glyph_dsc(f, &g, '0', 0)) digitTop = f->line_height - f->base_line - g.ofs_y - g.box_h;
+  int labelY = CLOCK_Y + PX(28) - digitTop;
+  lv_obj_set_pos(hh, x, labelY);
+  int cx = x + wh + gap / 2 - TW(PX(16)) / 2;
+  lv_obj_set_pos(dots[0], cx, CLOCK_Y + PX(44));
+  lv_obj_set_pos(dots[1], cx, CLOCK_Y + PX(100));
+  lv_obj_set_pos(mm, x + wh + gap, labelY);
+  lv_obj_set_pos(ss, x + wh + gap + wm + PX(10), CLOCK_Y + PX(118));
   lv_obj_update_layout(date);
   lv_obj_set_pos(date, (SCREEN_W - lv_obj_get_width(date)) / 2, DATE_Y);
 }
@@ -363,7 +375,7 @@ static void updatePills(bool force) {
   strlcpy(pillKey, key, sizeof(pillKey));
   lv_obj_clean(pillRow);
   if (!n) return;
-  const int pw = 172, gap = 10;
+  const int pw = PX(172), gap = PX(10);
   int perRow = min(n, 4), rows = (n + 3) / 4;
   for (int i = 0; i < n; i++) {
     uint8_t s = list[i];
@@ -372,33 +384,33 @@ static void updatePills(bool force) {
     bool pct = jobActive(j);
     int row = i / 4, inRow = (row == rows - 1) ? n - row * 4 : perRow;
     int x0 = (SCREEN_W - (inRow * pw + (inRow - 1) * gap)) / 2;
-    int y = 50 + (PILL_H + 8) + row * (PILL_H + 8) - (rows - 1) * (PILL_H + 8);   // last row stays at PILL_Y
+    int y = PX(50) + (PILL_H + PX(8)) + row * (PILL_H + PX(8)) - (rows - 1) * (PILL_H + PX(8));   // last row stays at PILL_Y
     lv_obj_t* p = ui_box(pillRow, x0 + (i % 4) * (pw + gap), y, pw, PILL_H);
     lv_obj_set_style_bg_color(p, lv_color_hex(0x0B1015), 0);
     lv_obj_set_style_bg_opa(p, LV_OPA_80, 0);
-    lv_obj_set_style_radius(p, 10, 0);
-    lv_obj_set_style_border_width(p, 1, 0);
+    lv_obj_set_style_radius(p, PX(10), 0);
+    lv_obj_set_style_border_width(p, PX(1), 0);
     lv_obj_set_style_border_color(p, col, 0);
     lv_obj_set_style_border_opa(p, LV_OPA_40, 0);
     lv_obj_remove_flag(p, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t* dot = ui_box(p, 12, pct ? 11 : 19, TW(9), 9);
+    lv_obj_t* dot = ui_box(p, PX(12), PX(pct ? 11 : 19), TW(PX(9)), PX(9));
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(dot, col, 0);
     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
     lv_obj_t* nm = ui_label(p, S14, lv_color_white(), g_snapCfg[s].name);
-    lv_obj_set_pos(nm, 28, pct ? 6 : 14);
-    lv_obj_set_width(nm, pct ? 90 : pw - 40);
+    lv_obj_set_pos(nm, PX(28), PX(pct ? 6 : 14));
+    lv_obj_set_width(nm, pct ? PX(90) : pw - PX(40));
     lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
     if (pct) {
       char b[12];
       snprintf(b, sizeof(b), "%d%%", g_snap[s].percent);
       lv_obj_t* pl = ui_label(p, B14, col, b);
-      lv_obj_align(pl, LV_ALIGN_TOP_RIGHT, -12, 6);
-      lv_obj_t* tr = ui_box(p, 12, 32, pw - 24, 2);
+      lv_obj_align(pl, LV_ALIGN_TOP_RIGHT, PX(-12), PX(6));
+      lv_obj_t* tr = ui_box(p, PX(12), PX(32), pw - PX(24), PX(2));
       lv_obj_set_style_bg_color(tr, lv_color_white(), 0);
       lv_obj_set_style_bg_opa(tr, LV_OPA_10, 0);
-      int w = max(4, (pw - 24) * g_snap[s].percent / 100);
-      lv_obj_t* br = ui_box(p, 12, 32, w, 2);
+      int w = max(PX(4), (pw - PX(24)) * g_snap[s].percent / 100);
+      lv_obj_t* br = ui_box(p, PX(12), PX(32), w, PX(2));
       lv_obj_set_style_bg_color(br, col, 0);
       lv_obj_set_style_bg_opa(br, LV_OPA_COVER, 0);
     }

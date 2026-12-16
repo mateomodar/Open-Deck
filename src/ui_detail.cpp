@@ -2,6 +2,7 @@
 // image + progress/controls on the left, light + values column in the middle,
 // model, speed and fans on the right. Plus the card's "more" menu and the commands.
 #include "ui.h"
+#include "src/misc/lv_text_private.h"   // lv_text_encoded_next
 #include "printer_art.h"
 
 static lv_obj_t* det = nullptr;
@@ -12,8 +13,9 @@ static const void* detImgSrc = nullptr;
 // ---------------------------------------------------------------------
 //  Camera snapshot over the image tile (X closes it again)
 // ---------------------------------------------------------------------
-#define TILE_W 300
-#define TILE_H 262
+// image tile (screen pixels)
+#define TILE_W PX(300)
+#define TILE_H PX(262)
 static lv_obj_t *camBtn = nullptr, *camBox = nullptr, *camImg = nullptr, *camMsgLbl = nullptr, *camSpin = nullptr;
 static lv_timer_t* camTimer = nullptr;
 static lv_image_dsc_t camDsc;
@@ -63,23 +65,23 @@ static void camOpen(lv_event_t* e) {
   lv_obj_add_flag(camBox, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_bg_color(camBox, lv_color_black(), 0);
   lv_obj_set_style_bg_opa(camBox, LV_OPA_COVER, 0);
-  lv_obj_set_style_radius(camBox, 12, 0);
+  lv_obj_set_style_radius(camBox, PX(12), 0);
   lv_obj_set_style_clip_corner(camBox, false, 0);
   camSpin = lv_spinner_create(camBox);
-  lv_obj_set_size(camSpin, 40, 40);
-  lv_obj_align(camSpin, LV_ALIGN_CENTER, 0, -14);
-  lv_obj_set_style_arc_width(camSpin, 4, 0);
-  lv_obj_set_style_arc_width(camSpin, 4, LV_PART_INDICATOR);
+  lv_obj_set_size(camSpin, PX(40), PX(40));
+  lv_obj_align(camSpin, LV_ALIGN_CENTER, 0, PX(-14));
+  lv_obj_set_style_arc_width(camSpin, PX(4), 0);
+  lv_obj_set_style_arc_width(camSpin, PX(4), LV_PART_INDICATOR);
   lv_obj_set_style_arc_color(camSpin, C_PANEL2, 0);
   lv_obj_set_style_arc_color(camSpin, C_GREEN, LV_PART_INDICATOR);
   camMsgLbl = ui_label(camBox, F14, C_DIM, "Loading camera...");
-  lv_obj_set_width(camMsgLbl, TILE_W - 40);
+  lv_obj_set_width(camMsgLbl, TILE_W - PX(40));
   lv_label_set_long_mode(camMsgLbl, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_align(camMsgLbl, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(camMsgLbl, LV_ALIGN_CENTER, 0, 30);
+  lv_obj_align(camMsgLbl, LV_ALIGN_CENTER, 0, PX(30));
   lv_obj_t* x = ui_icon_button(camBox, ICO_CLOSE, I28, C_TEXT);
-  lv_obj_set_size(x, 44, 44);
-  lv_obj_align(x, LV_ALIGN_TOP_RIGHT, -6, 6);
+  lv_obj_set_size(x, PX(44), PX(44));
+  lv_obj_align(x, LV_ALIGN_TOP_RIGHT, PX(-6), PX(6));
   lv_obj_set_style_bg_color(x, C_STRIP, 0);
   lv_obj_set_style_bg_opa(x, LV_OPA_80, 0);
   lv_obj_set_style_radius(x, LV_RADIUS_CIRCLE, 0);
@@ -88,7 +90,7 @@ static void camOpen(lv_event_t* e) {
   else lv_label_set_text(camMsgLbl, ICO_CAMERA "  Camera busy - try again");
 }
 static lv_obj_t *dImg, *dPh, *dJob, *dPct, *dLayer, *dRemain, *dBar, *dFinish;
-static lv_obj_t *bPause, *bPauseLbl, *bStop, *bLightIco, *bLight;
+static lv_obj_t *bPause, *bPauseIco, *bPauseLbl, *bStop, *bLightIco, *bLight;
 static lv_obj_t *vWifi, *vNoz, *vBed, *vCham, *vSquares, *vSqBox;
 static lv_obj_t *rBrand, *rModel, *rState, *spBtn[4], *fanV[3], *rMsg;
 
@@ -200,12 +202,40 @@ static void speedCb(lv_event_t* e) {
   if (detSlot >= 0) cmd_speed(detSlot, (int)(intptr_t)lv_event_get_user_data(e));
 }
 
+// Icon + text side by side in the middle of a button. The icon glyph does not sit in the
+// middle of its line box: it is moved so its middle is at the middle of the capital letters.
+static void nudgeIcon(lv_obj_t* ico, const lv_font_t* fi, const char* icon, const lv_font_t* ft) {
+  uint32_t i = 0;
+  uint32_t cp = lv_text_encoded_next(icon, &i);
+  auto mid = [](const lv_font_t* f, uint32_t c) -> int {   // middle of the glyph, from the middle of the line box
+    lv_font_glyph_dsc_t g;
+    if (!lv_font_get_glyph_dsc(f, &g, c, 0)) return 0;
+    return (int)((f->line_height - f->base_line) - g.ofs_y - g.box_h / 2 - f->line_height / 2);
+  };
+  lv_obj_set_style_translate_y(ico, mid(ft, 'H') - mid(fi, cp), 0);
+}
+static lv_obj_t* iconText(lv_obj_t* btn, const char* icon, lv_color_t icoCol, const char* text, lv_obj_t** icoOut,
+                          lv_obj_t** textOut) {
+  lv_obj_t* row = ui_box(btn, 0, 0, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(row, PX(8), 0);
+  lv_obj_t* ico = ui_label(row, I20, icoCol, icon);
+  nudgeIcon(ico, I20, icon, S16);
+  lv_obj_t* l = ui_label(row, S16, C_TEXT, text);
+  lv_obj_center(row);
+  if (icoOut) *icoOut = ico;
+  if (textOut) *textOut = l;
+  return row;
+}
+
 static lv_obj_t* flatButton(lv_obj_t* parent, int x, int y, int w, int h) {
   lv_obj_t* b = lv_button_create(parent);
   lv_obj_remove_style_all(b);
   lv_obj_set_pos(b, x, y);
   lv_obj_set_size(b, w, h);
-  lv_obj_set_style_radius(b, 8, 0);
+  lv_obj_set_style_radius(b, PX(8), 0);
   lv_obj_set_style_bg_color(b, C_PRESSED, 0);
   lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
   lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
@@ -218,7 +248,7 @@ static lv_obj_t* valueBlock(lv_obj_t* parent, int y, const char* icon, const lv_
   else i = ui_label(parent, I28, C_DIM, icon);
   lv_obj_align(i, LV_ALIGN_TOP_MID, 0, y);
   lv_obj_t* v = ui_label(parent, B20, C_TEXT, "");
-  lv_obj_align(v, LV_ALIGN_TOP_MID, 0, y + 32);
+  lv_obj_align(v, LV_ALIGN_TOP_MID, 0, y + PX(32));
   return v;
 }
 
@@ -234,81 +264,77 @@ void detail_open(uint8_t s) {
   ui_set_title(g_snapCfg[s].name, true);
 
   // ---- left: image tile ----
-  lv_obj_t* tile = ui_box(det, 12, 4, 300, 262);
+  lv_obj_t* tile = ui_box(det, PX(12), PX(4), TILE_W, TILE_H);
   lv_obj_set_style_bg_color(tile, C_PANEL2, 0);
   lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
-  lv_obj_set_style_radius(tile, 12, 0);
+  lv_obj_set_style_radius(tile, PX(12), 0);
   dPh = ui_label(tile, I48, C_FAINT, ICO_PRINT);
-  lv_obj_align(dPh, LV_ALIGN_TOP_MID, 0, 90);
+  lv_obj_align(dPh, LV_ALIGN_TOP_MID, 0, PX(90));
   dImg = lv_image_create(tile);
   lv_image_set_inner_align(dImg, LV_IMAGE_ALIGN_CENTER);
   lv_obj_set_size(dImg, THUMB_L, THUMB_L);
-  lv_obj_align(dImg, LV_ALIGN_TOP_MID, 0, 10);
+  lv_obj_align(dImg, LV_ALIGN_TOP_MID, 0, PX(10));
   lv_obj_add_flag(dImg, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_t* strip = ui_box(tile, 0, 228, 300, 34);
+  lv_obj_t* strip = ui_box(tile, 0, PX(228), TILE_W, PX(34));
   lv_obj_set_style_bg_color(strip, C_STRIP, 0);
   lv_obj_set_style_bg_opa(strip, LV_OPA_COVER, 0);
-  lv_obj_set_style_radius(strip, 12, 0);
-  lv_obj_t* sq = ui_box(tile, 0, 228, 300, 12);
+  lv_obj_set_style_radius(strip, PX(12), 0);
+  lv_obj_t* sq = ui_box(tile, 0, PX(228), TILE_W, PX(12));
   lv_obj_set_style_bg_color(sq, C_STRIP, 0);
   lv_obj_set_style_bg_opa(sq, LV_OPA_COVER, 0);
   dJob = ui_label(tile, S14, C_TEXT, "");
-  lv_obj_set_pos(dJob, 12, 236);
-  lv_obj_set_width(dJob, 276);
+  lv_obj_set_pos(dJob, PX(12), PX(236));
+  lv_obj_set_size(dJob, PX(276), lv_font_get_line_height(S14));   // one line, long names end in "..."
   lv_label_set_long_mode(dJob, LV_LABEL_LONG_DOT);
   lv_obj_t* back = ui_icon_button(tile, ICO_ARROW_BACK, I28, C_TEXT);
-  lv_obj_set_pos(back, 8, 8);
-  lv_obj_set_size(back, 48, 48);
+  lv_obj_set_pos(back, PX(8), PX(8));
+  lv_obj_set_size(back, PX(48), PX(48));
   lv_obj_set_style_bg_color(back, C_STRIP, 0);
   lv_obj_set_style_bg_opa(back, LV_OPA_80, 0);
-  lv_obj_set_style_radius(back, 24, 0);
+  lv_obj_set_style_radius(back, PX(24), 0);
   lv_obj_add_event_cb(back, [](lv_event_t*) { detail_close(); }, LV_EVENT_CLICKED, nullptr);
   camBtn = ui_icon_button(tile, ICO_CAMERA, I28, C_TEXT);
-  lv_obj_set_pos(camBtn, TILE_W - 56, 8);
-  lv_obj_set_size(camBtn, 48, 48);
+  lv_obj_set_pos(camBtn, TILE_W - PX(56), PX(8));
+  lv_obj_set_size(camBtn, PX(48), PX(48));
   lv_obj_set_style_bg_color(camBtn, C_STRIP, 0);
   lv_obj_set_style_bg_opa(camBtn, LV_OPA_80, 0);
   lv_obj_set_style_radius(camBtn, LV_RADIUS_CIRCLE, 0);
   lv_obj_add_event_cb(camBtn, camOpen, LV_EVENT_CLICKED, nullptr);
 
   // ---- left: progress + controls ----
-  lv_obj_t* pp = ui_panel(det, 12, 276, 300, 148);
+  lv_obj_t* pp = ui_panel(det, PX(12), PX(276), PX(300), PX(148));
   dPct = ui_label(pp, B24, C_TEXT, "");
-  lv_obj_set_pos(dPct, 16, 12);
+  lv_obj_set_pos(dPct, PX(16), PX(12));
   dLayer = ui_label(pp, S14, C_DIM, "");
-  lv_obj_align(dLayer, LV_ALIGN_TOP_MID, 0, 18);
+  lv_obj_align(dLayer, LV_ALIGN_TOP_MID, 0, PX(18));
   dRemain = ui_label(pp, S14, C_TEXT, "");
-  lv_obj_align(dRemain, LV_ALIGN_TOP_RIGHT, -16, 18);
+  lv_obj_align(dRemain, LV_ALIGN_TOP_RIGHT, PX(-16), PX(18));
   dBar = lv_bar_create(pp);
-  lv_obj_set_pos(dBar, 16, 52);
-  lv_obj_set_size(dBar, 268, 10);
+  lv_obj_set_pos(dBar, PX(16), PX(52));
+  lv_obj_set_size(dBar, PX(268), PX(10));
   lv_bar_set_range(dBar, 0, 100);
-  lv_obj_set_style_radius(dBar, 5, 0);
-  lv_obj_set_style_radius(dBar, 5, LV_PART_INDICATOR);
+  lv_obj_set_style_radius(dBar, PX(5), 0);
+  lv_obj_set_style_radius(dBar, PX(5), LV_PART_INDICATOR);
   lv_obj_set_style_bg_opa(dBar, LV_OPA_COVER, 0);
   lv_obj_set_style_anim_duration(dBar, 0, 0);
   dFinish = ui_label(pp, F12, C_DIM, "");
-  lv_obj_set_pos(dFinish, 16, 70);
-  bPause = flatButton(pp, 8, 96, 138, 44);
-  bPauseLbl = ui_label(bPause, S16, C_TEXT, ICO_PAUSE " Pause");
-  lv_obj_center(bPauseLbl);
+  lv_obj_set_pos(dFinish, PX(16), PX(70));
+  bPause = flatButton(pp, PX(8), PX(96), PX(138), PX(44));
+  iconText(bPause, ICO_PAUSE, C_TEXT, "Pause", &bPauseIco, &bPauseLbl);
   lv_obj_add_event_cb(bPause, pauseCb, LV_EVENT_CLICKED, nullptr);
-  lv_obj_t* div = ui_box(pp, 150, 106, 1, 24);
+  lv_obj_t* div = ui_box(pp, PX(150), PX(106), PX(1), PX(24));
   lv_obj_set_style_bg_color(div, C_BORDER, 0);
   lv_obj_set_style_bg_opa(div, LV_OPA_COVER, 0);
-  bStop = flatButton(pp, 154, 96, 138, 44);
-  lv_obj_t* sIco = ui_label(bStop, I20, C_ORANGE, ICO_STOP);
-  lv_obj_align(sIco, LV_ALIGN_CENTER, -26, 0);
-  lv_obj_t* sl = ui_label(bStop, S16, C_TEXT, "Stop");
-  lv_obj_align(sl, LV_ALIGN_CENTER, 12, 0);
+  bStop = flatButton(pp, PX(154), PX(96), PX(138), PX(44));
+  iconText(bStop, ICO_STOP, C_ORANGE, "Stop", nullptr, nullptr);
   lv_obj_add_event_cb(bStop, stopCb, LV_EVENT_CLICKED, nullptr);
 
   // ---- middle: light + values ----
   bLight = lv_button_create(det);
   lv_obj_remove_style_all(bLight);
-  lv_obj_set_pos(bLight, 324, 4);
-  lv_obj_set_size(bLight, 100, 70);
-  lv_obj_set_style_radius(bLight, 12, 0);
+  lv_obj_set_pos(bLight, PX(324), PX(4));
+  lv_obj_set_size(bLight, PX(100), PX(70));
+  lv_obj_set_style_radius(bLight, PX(12), 0);
   lv_obj_set_style_bg_color(bLight, C_PANEL2, 0);
   lv_obj_set_style_bg_opa(bLight, LV_OPA_COVER, 0);
   lv_obj_set_style_bg_color(bLight, C_PRESSED, LV_STATE_PRESSED);
@@ -316,49 +342,49 @@ void detail_open(uint8_t s) {
   lv_obj_center(bLightIco);
   lv_obj_add_event_cb(bLight, lightCb, LV_EVENT_CLICKED, nullptr);
 
-  lv_obj_t* vp = ui_panel(det, 324, 84, 100, 340);
+  lv_obj_t* vp = ui_panel(det, PX(324), PX(84), PX(100), PX(340));
   if (ui_resin(s)) {   // resin printer: UV LED, vat (resin tank), box
-    vNoz = valueBlock(vp, 14, nullptr, icon_art(ART_UV, 28, C_DIM));
-    vBed = valueBlock(vp, 92, ICO_WATER);
+    vNoz = valueBlock(vp, PX(14), nullptr, icon_art(ART_UV, PX(28), C_DIM));
+    vBed = valueBlock(vp, PX(92), ICO_WATER);
   } else {
-    vNoz = valueBlock(vp, 14, nullptr, icon_art(ART_NOZZLE, 28, C_DIM));
-    vBed = valueBlock(vp, 92, nullptr, icon_art(ART_BED, 28, C_DIM));
+    vNoz = valueBlock(vp, PX(14), nullptr, icon_art(ART_NOZZLE, PX(28), C_DIM));
+    vBed = valueBlock(vp, PX(92), nullptr, icon_art(ART_BED, PX(28), C_DIM));
   }
-  vCham = valueBlock(vp, 170, ICO_THERMO);
+  vCham = valueBlock(vp, PX(170), ICO_THERMO);
   // filament colors, 3 per row; tap -> Filament page of this printer
-  vSqBox = ui_box(vp, 6, 236, 88, 96);
+  vSqBox = ui_box(vp, PX(6), PX(236), 3 * PX(22) + 2 * PX(5) + 2 * PX(6), PX(96));   // 3 squares + padding
   lv_obj_add_flag(vSqBox, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_style_radius(vSqBox, 8, 0);
-  lv_obj_set_style_pad_all(vSqBox, 6, 0);
+  lv_obj_set_style_radius(vSqBox, PX(8), 0);
+  lv_obj_set_style_pad_all(vSqBox, PX(6), 0);
   lv_obj_set_style_bg_color(vSqBox, C_PRESSED, 0);
   lv_obj_set_style_bg_opa(vSqBox, LV_OPA_COVER, LV_STATE_PRESSED);
   lv_obj_add_event_cb(vSqBox, [](lv_event_t*) { if (detSlot >= 0) ui_show_filament(detSlot); }, LV_EVENT_CLICKED, nullptr);
   vSquares = nullptr;
 
   // ---- right: model, speed, fans, messages ----
-  lv_obj_t* rp = ui_panel(det, 436, 4, CONTENT_W - 436 - 12, 420);
+  lv_obj_t* rp = ui_panel(det, PX(436), PX(4), CONTENT_W - PX(436 + 12), PX(420));
   vWifi = ui_label(rp, I28, C_TEXT, ICO_WIFI);   // printer WiFi: top right corner
-  lv_obj_align(vWifi, LV_ALIGN_TOP_RIGHT, -16, 16);
-  int rw = CONTENT_W - 436 - 12;
+  lv_obj_align(vWifi, LV_ALIGN_TOP_RIGHT, PX(-16), PX(16));
+  int rw = CONTENT_W - PX(436 + 12);
   rBrand = ui_label(rp, S16, C_GREEN, "");
-  lv_obj_set_pos(rBrand, 18, 16);
+  lv_obj_set_pos(rBrand, PX(18), PX(16));
   rModel = ui_label(rp, B28, C_TEXT, "");
-  lv_obj_set_pos(rModel, 18, 38);
-  lv_obj_set_width(rModel, rw - 40);
+  lv_obj_set_pos(rModel, PX(18), PX(38));
+  lv_obj_set_width(rModel, rw - PX(40));
   lv_label_set_long_mode(rModel, LV_LABEL_LONG_DOT);
   rState = ui_label(rp, S14, C_DIM, "");
-  lv_obj_set_pos(rState, 18, 76);
+  lv_obj_set_pos(rState, PX(18), PX(76));
 
   lv_obj_t* l = ui_label(rp, F12, C_DIM, "SPEED");
-  lv_obj_set_pos(l, 18, 110);
+  lv_obj_set_pos(l, PX(18), PX(110));
   static const char* const sp[4] = { "Silent", "Standard", "Sport", "Ludicrous" };
-  int bw = (rw - 36 - 8) / 2;
+  int bw = (rw - PX(36) - PX(8)) / 2;
   for (int i = 0; i < 4; i++) {
     lv_obj_t* b = lv_button_create(rp);
     lv_obj_remove_style_all(b);
-    lv_obj_set_pos(b, 18 + (i % 2) * (bw + 8), 130 + (i / 2) * 44);
-    lv_obj_set_size(b, bw, 38);
-    lv_obj_set_style_radius(b, 8, 0);
+    lv_obj_set_pos(b, PX(18) + (i % 2) * (bw + PX(8)), PX(130 + (i / 2) * 44));
+    lv_obj_set_size(b, bw, PX(38));
+    lv_obj_set_style_radius(b, PX(8), 0);
     lv_obj_set_style_bg_color(b, C_PANEL2, 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(b, C_PRESSED, LV_STATE_PRESSED);
@@ -369,20 +395,20 @@ void detail_open(uint8_t s) {
   }
 
   l = ui_label(rp, F12, C_DIM, "FANS");
-  lv_obj_set_pos(l, 18, 228);
+  lv_obj_set_pos(l, PX(18), PX(228));
   static const char* const fans[3] = { "Part cooling", "Auxiliary", "Chamber" };
   for (int i = 0; i < 3; i++) {
     lv_obj_t* fi = ui_label(rp, I20, C_DIM, ICO_FAN);
-    lv_obj_set_pos(fi, 18, 252 + i * 30);
+    lv_obj_set_pos(fi, PX(18), PX(252 + i * 30));
     lv_obj_t* fl = ui_label(rp, F14, C_TEXT, fans[i]);
-    lv_obj_set_pos(fl, 46, 253 + i * 30);
+    lv_obj_set_pos(fl, PX(46), PX(253 + i * 30));
     fanV[i] = ui_label(rp, S14, C_TEXT, "");
-    lv_obj_align(fanV[i], LV_ALIGN_TOP_RIGHT, -18, 253 + i * 30);
+    lv_obj_align(fanV[i], LV_ALIGN_TOP_RIGHT, PX(-18), PX(253 + i * 30));
   }
 
   rMsg = ui_label(rp, F12, C_DIM, "");
-  lv_obj_set_pos(rMsg, 18, 350);
-  lv_obj_set_width(rMsg, rw - 36);
+  lv_obj_set_pos(rMsg, PX(18), PX(350));
+  lv_obj_set_width(rMsg, rw - PX(36));
   lv_label_set_long_mode(rMsg, LV_LABEL_LONG_WRAP);
 
   detail_update(s);
@@ -405,7 +431,7 @@ void detail_update_thumb(uint8_t s) {
   if (!det || s != detSlot) return;
   JobState j = ui_job(s);
   const void* src = nullptr;
-  if (j == ST_IDLE) src = printer_pic(g_art[s], g_snapCfg[s].model, 200, printer_brand(s));
+  if (j == ST_IDLE) src = printer_pic(g_art[s], g_snapCfg[s].model, PX(200), printer_brand(s));
   else if (g_hasThumb[s] && j != ST_UNKNOWN) src = &g_thL[s];
   if (src != detImgSrc) {
     detImgSrc = src;
@@ -455,7 +481,7 @@ void detail_update(uint8_t s) {
   if (job && st.remainingMin >= 0) { b[0] = '-'; ui_fmt_duration(st.remainingMin, b + 1, sizeof(b) - 1); }
   else b[0] = 0;
   ui_set_text(dRemain, b);
-  lv_obj_align(dRemain, LV_ALIGN_TOP_RIGHT, -16, 18);
+  lv_obj_align(dRemain, LV_ALIGN_TOP_RIGHT, PX(-16), PX(18));
   if (lv_bar_get_value(dBar) != pct) lv_bar_set_value(dBar, pct, LV_ANIM_OFF);
   lv_obj_set_style_bg_color(dBar, on ? C_TRACK : C_PANEL2, 0);
   lv_obj_set_style_bg_color(dBar, j == ST_PAUSE ? C_YELLOW : (j == ST_FAILED ? C_RED : C_RUN), LV_PART_INDICATOR);
@@ -474,7 +500,12 @@ void detail_update(uint8_t s) {
   ui_set_text(dFinish, b);
 
   bool canPause = on && job;
-  ui_set_text(bPauseLbl, j == ST_PAUSE ? ICO_PLAY " Resume" : ICO_PAUSE " Pause");
+  const char* pIco = j == ST_PAUSE ? ICO_PLAY : ICO_PAUSE;
+  if (strcmp(lv_label_get_text(bPauseIco), pIco)) {
+    lv_label_set_text(bPauseIco, pIco);
+    nudgeIcon(bPauseIco, I20, pIco, S16);
+  }
+  ui_set_text(bPauseLbl, j == ST_PAUSE ? "Resume" : "Pause");
   setEnabled(bPause, canPause);
   setEnabled(bStop, canPause);
   bool prusa = printer_brand(s) == BRAND_PRUSA;   // PrusaLink has no light or speed command
@@ -510,10 +541,10 @@ void detail_update(uint8_t s) {
     detSquaresSig = sig;
     lv_obj_clean(vSqBox);
     if (on && st.trayCount) {
-      lv_obj_t* q = ui_color_squares(vSqBox, st, 12, 22, 14);
-      lv_obj_set_width(q, 76);   // 3 x 22 + 2 x 5: exactly 3 per row
+      lv_obj_t* q = ui_color_squares(vSqBox, st, 12, PX(22), PX(14));
+      lv_obj_set_width(q, 3 * PX(22) + 2 * PX(5));   // exactly 3 per row
       lv_obj_set_flex_flow(q, LV_FLEX_FLOW_ROW_WRAP);
-      lv_obj_set_style_pad_row(q, 6, 0);
+      lv_obj_set_style_pad_row(q, PX(6), 0);
       lv_obj_set_height(q, LV_SIZE_CONTENT);
     }
   }
@@ -523,7 +554,7 @@ void detail_update(uint8_t s) {
   brandModelText(printer_brand(s), g_snapCfg[s].model, modelTxt, sizeof(modelTxt));
   // long names ("Anycubic Photon Mono X 6K", "Elegoo Saturn 4 Ultra 16K"): smaller font
   lv_obj_set_style_text_font(rModel, strlen(modelTxt) > 20 ? B20 : B28, 0);
-  lv_obj_set_y(rModel, strlen(modelTxt) > 20 ? 44 : 38);
+  lv_obj_set_y(rModel, PX(strlen(modelTxt) > 20 ? 44 : 38));
   ui_set_text(rModel, modelTxt);
   ui_set_text(rState, ui_state_text(s));
   lv_obj_set_style_text_color(rState, ui_state_color(s), 0);
@@ -537,7 +568,7 @@ void detail_update(uint8_t s) {
     if (on && fv[i] >= 0) snprintf(b, sizeof(b), "%d%%", fv[i]);
     else strcpy(b, "\xE2\x80\x94");
     ui_set_text(fanV[i], b);
-    lv_obj_align(fanV[i], LV_ALIGN_TOP_RIGHT, -18, 253 + i * 30);
+    lv_obj_align(fanV[i], LV_ALIGN_TOP_RIGHT, PX(-18), PX(253 + i * 30));
   }
 
   // printer messages (HMS codes) - plain text needs Bambu's online database
@@ -590,9 +621,9 @@ void printer_menu(uint8_t s, lv_obj_t* anchor) {
   menuBg = ui_box(lv_layer_top(), 0, 0, SCREEN_W, SCREEN_H);
   lv_obj_add_flag(menuBg, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(menuBg, menuBgCb, LV_EVENT_CLICKED, nullptr);
-  lv_obj_t* m = ui_panel(menuBg, 0, 0, 210, LV_SIZE_CONTENT);
+  lv_obj_t* m = ui_panel(menuBg, 0, 0, PX(210), LV_SIZE_CONTENT);
   lv_obj_set_style_bg_color(m, C_PANEL2, 0);
-  lv_obj_set_style_pad_ver(m, 6, 0);
+  lv_obj_set_style_pad_ver(m, PX(6), 0);
   lv_obj_set_flex_flow(m, LV_FLEX_FLOW_COLUMN);
   JobState j = ui_job(s);
   bool on = ui_online(s);
@@ -608,8 +639,8 @@ void printer_menu(uint8_t s, lv_obj_t* anchor) {
   for (const Item& it : items) {
     lv_obj_t* b = lv_button_create(m);
     lv_obj_remove_style_all(b);
-    lv_obj_set_size(b, lv_pct(100), 44);
-    lv_obj_set_style_pad_left(b, 16, 0);
+    lv_obj_set_size(b, lv_pct(100), PX(44));
+    lv_obj_set_style_pad_left(b, PX(16), 0);
     lv_obj_set_style_bg_color(b, C_PRESSED, 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_t* l = ui_label(b, S14, it.enabled ? it.col : C_FAINT, it.text);
@@ -619,8 +650,8 @@ void printer_menu(uint8_t s, lv_obj_t* anchor) {
   lv_obj_update_layout(m);
   lv_area_t a;
   lv_obj_get_coords(anchor, &a);
-  int x = min((int)a.x2 - 210, SCREEN_W - 218);
-  int y = a.y2 + 4;
-  if (y + lv_obj_get_height(m) > SCREEN_H - 8) y = a.y1 - lv_obj_get_height(m) - 4;
-  lv_obj_set_pos(m, max(8, x), max(8, y));
+  int x = min((int)a.x2 - PX(210), SCREEN_W - PX(218));
+  int y = a.y2 + PX(4);
+  if (y + lv_obj_get_height(m) > SCREEN_H - PX(8)) y = a.y1 - lv_obj_get_height(m) - PX(4);
+  lv_obj_set_pos(m, max(PX(8), x), max(PX(8), y));
 }
