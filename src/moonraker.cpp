@@ -28,6 +28,7 @@ struct MrConn {
   long     estimate = -1;        // slicer estimate of the whole print, s
   uint32_t jobStart = 0;         // start of the current job (Moonraker job history), epoch
   bool     infoRead = false;
+  char     light[40] = "";       // Klipper object of the light ("led cavity_led", "output_pin caselight")
   JobState lastJob = ST_UNKNOWN;
 };
 static MrConn mr[MAX_PRINTERS];
@@ -85,6 +86,22 @@ static int discover(uint8_t i, const PrinterConfig& pc, const char* secret) {
     if (st == 200 || st == 401 || st == 403) break;
   }
   if (st != 200) { c.port = st == 401 || st == 403 ? c.port : 0; return st; }
+  // the light: an LED or output pin whose name says light / LED / lamp (U1: "led cavity_led")
+  c.light[0] = 0;
+  int best = 0;
+  for (JsonVariantConst v : doc["result"]["objects"].as<JsonArrayConst>()) {
+    const char* o = v | "";
+    bool led = !strncmp(o, "led ", 4) || !strncmp(o, "neopixel ", 9) || !strncmp(o, "dotstar ", 8);
+    bool pin = !strncmp(o, "output_pin ", 11);
+    if (!led && !pin) continue;
+    const char* n = strchr(o, ' ') + 1;
+    bool named = strcasestr(n, "light") || strcasestr(n, "lamp") || strcasestr(n, "led");
+    bool room = strcasestr(n, "cavity") || strcasestr(n, "chamber") || strcasestr(n, "case");
+    if (!named && !room) continue;                   // fans, heater switches, toolhead RGB ...
+    if (led && strcasestr(n, "status")) continue;    // status LEDs on the toolhead
+    int score = (room ? 4 : 0) + (named ? 2 : 0) + (led ? 1 : 0);
+    if (score > best && strlen(o) < sizeof(c.light)) { best = score; strlcpy(c.light, o, sizeof(c.light)); }
+  }
   // always: state, progress, temperatures; extra: every extruder, a chamber sensor
   String q = "/printer/objects/query?webhooks&print_stats&virtual_sdcard&display_status&toolhead&heater_bed&fan&gcode_move";
   for (JsonVariantConst v : doc["result"]["objects"].as<JsonArrayConst>()) {
@@ -92,12 +109,23 @@ static int discover(uint8_t i, const PrinterConfig& pc, const char* secret) {
     bool ext = !strncmp(o, "extruder", 8) && (o[8] == 0 || isdigit((unsigned char)o[8]));
     bool cham = (!strncmp(o, "temperature_sensor ", 19) || !strncmp(o, "heater_generic ", 15)) &&
                 (strcasestr(o, "chamber") || strcasestr(o, "cavity"));
+    if (!strcmp(o, "print_task_config")) {   // Snapmaker U1: the spool of each toolhead (RFID / set on the printer)
+      static const char* PTC = "&print_task_config=filament_exist,filament_color_rgba,filament_type";
+      if (q.length() + strlen(PTC) < sizeof(c.query)) q += PTC;
+      continue;
+    }
     if (!ext && !cham) continue;
     char enc[64];
     moonraker_url_encode(o, enc, sizeof(enc));
     if (q.length() + strlen(enc) + 2 >= sizeof(c.query)) break;
     q += '&';
     q += enc;
+  }
+  if (c.light[0]) {
+    char enc[64];
+    moonraker_url_encode(c.light, enc, sizeof(enc));
+    if (q.length() + strlen(enc) + 2 < sizeof(c.query)) { q += '&'; q += enc; }
+    else c.light[0] = 0;
   }
   strlcpy(c.query, q.c_str(), sizeof(c.query));
   Serial.printf("[%s] Moonraker on port %u\n", pc.name, c.port);
@@ -218,6 +246,37 @@ static void poll(uint8_t i, const PrinterConfig& pc, const char* secret) {
       break;
     }
   }
+  // U1: one spool per toolhead; the active one is the toolhead in use
+  JsonObjectConst ptc = S["print_task_config"];
+  if (!ptc.isNull()) {
+    JsonArrayConst have = ptc["filament_exist"], col = ptc["filament_color_rgba"], ty = ptc["filament_type"];
+    s.trayCount = 0;
+    for (size_t k = 0; k < have.size() && k < 16 && s.trayCount < MAX_TRAYS; k++) {
+      Tray& t = s.trays[s.trayCount++];
+      t.ams = AMS_TOOLHEADS;
+      t.slot = k;
+      t.present = have[k].as<bool>();
+      char rgb[7];
+      strlcpy(rgb, col[k] | "", sizeof(rgb));   // "RRGGBBAA" -> "RRGGBB"
+      t.color = strlen(rgb) == 6 ? (uint32_t)strtoul(rgb, nullptr, 16) : 0;
+      const char* tt = ty[k] | "";
+      strlcpy(t.type, strcmp(tt, "NONE") ? tt : "", sizeof(t.type));
+      t.remain = -1;
+    }
+    int k = !strcmp(ex, "extruder") ? 0 : !strncmp(ex, "extruder", 8) ? atoi(ex + 8) : -1;
+    s.trayNow = k >= 0 && k < (int)s.trayCount && s.trays[k].present ? AMS_TOOLHEADS + k : 255;
+  }
+  // light: on when any color channel / the pin value is above 0
+  if (c.light[0]) {
+    JsonObjectConst lo = S[c.light];
+    bool on = false;
+    if (lo["value"].is<float>()) on = lo["value"].as<float>() > 0;
+    for (JsonArrayConst px : lo["color_data"].as<JsonArrayConst>())
+      for (JsonVariantConst ch : px) on = on || ch.as<float>() > 0;
+    s.light = on ? 1 : 0;
+  } else {
+    s.light = -1;
+  }
   if (S["fan"]["speed"].is<float>()) s.fanPart = (int8_t)(S["fan"]["speed"].as<float>() * 100 + 0.5f);
   if (S["gcode_move"]["speed_factor"].is<float>()) {
     float f = S["gcode_move"]["speed_factor"].as<float>();
@@ -292,8 +351,19 @@ static void runCommand(const MrCmd& cmd) {
   strlcpy(secret, g_slots[cmd.slot].secret, sizeof(secret));
   UNLOCK();
   if (!mr[cmd.slot].port) { Serial.printf("[%s] not connected for '%s'\n", pc.name, cmd.cmd); return; }
-  char path[64];
-  if (!strncmp(cmd.cmd, "speed ", 6)) snprintf(path, sizeof(path), "/printer/gcode/script?script=M220%%20S%d", atoi(cmd.cmd + 6));
+  char path[200];
+  const char* light = mr[cmd.slot].light;
+  if (!strncmp(cmd.cmd, "light ", 6) && light[0]) {
+    int v = atoi(cmd.cmd + 6) ? 1 : 0;
+    char n[64];
+    moonraker_url_encode(strchr(light, ' ') + 1, n, sizeof(n));
+    if (!strncmp(light, "output_pin ", 11))
+      snprintf(path, sizeof(path), "/printer/gcode/script?script=SET_PIN%%20PIN%%3D%s%%20VALUE%%3D%d", n, v);
+    else   // all channels: white LEDs use WHITE, RGB strips make white from RED+GREEN+BLUE
+      snprintf(path, sizeof(path),
+               "/printer/gcode/script?script=SET_LED%%20LED%%3D%s%%20RED%%3D%d%%20GREEN%%3D%d%%20BLUE%%3D%d%%20WHITE%%3D%d",
+               n, v, v, v, v);
+  } else if (!strncmp(cmd.cmd, "speed ", 6)) snprintf(path, sizeof(path), "/printer/gcode/script?script=M220%%20S%d", atoi(cmd.cmd + 6));
   else if (!strcmp(cmd.cmd, "stop")) strlcpy(path, "/printer/print/cancel", sizeof(path));
   else snprintf(path, sizeof(path), "/printer/print/%s", cmd.cmd);   // pause / resume
   int st = request(cmd.slot, pc, secret, "POST", path, nullptr);

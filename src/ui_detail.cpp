@@ -146,6 +146,11 @@ void cmd_light(uint8_t s) {
     ui_toast(on ? "Light on" : "Light off");
     return;
   }
+  if (moonraker(s)) {
+    moonraker_command(s, on ? "light 1" : "light 0");
+    ui_toast(on ? "Light on" : "Light off");
+    return;
+  }
   if (sdcp(s) || anycubic(s)) {
     if (anycubic(s)) anycubic_command(s, on ? "light 1" : "light 0");
     else elegoo_command(s, on ? "light 1" : "light 0");
@@ -479,7 +484,7 @@ void detail_update(uint8_t s) {
   setEnabled(bStop, canPause);
   bool prusa = printer_brand(s) == BRAND_PRUSA;   // PrusaLink has no light or speed command
   bool resin = ui_resin(s);                         // resin printers: no light, no speed steps
-  bool noLight = prusa || moonraker(s) || resin;    // Klipper: no standard light command
+  bool noLight = prusa || resin || (moonraker(s) && st.light < 0);   // Klipper: only if a light was found
   setEnabled(bLight, on && !noLight);
   ui_set_text(bLightIco, st.light == 1 ? ICO_LIGHT : ICO_LIGHT_OFF);
   lv_obj_set_style_text_color(bLightIco, st.light == 1 ? C_GREEN : C_TEXT, 0);

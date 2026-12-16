@@ -21,13 +21,14 @@ struct PrinterConfig {
 #define MAX_TRAYS 24
 #define MAX_AMS   8
 struct Tray {
-  uint8_t  ams;        // 0-3 AMS, 128+ AMS HT, 254/255 external spool
+  uint8_t  ams;        // 0-3 AMS, 128+ AMS HT, 254/255 external spool, AMS_TOOLHEADS: one spool per toolhead
   uint8_t  slot;
   bool     present;
   uint32_t color;      // 0x00RRGGBB
   char     type[12];   // "PLA", "PETG" ...
   int8_t   remain;     // %, -1 = unknown
 };
+#define AMS_TOOLHEADS 100   // Snapmaker U1: four toolheads, each with its own spool (slot = toolhead)
 struct AmsUnit {
   uint8_t id;
   int8_t  humidity;    // %, or level 1-5 when only the level is known (humidityIsLevel)
@@ -186,7 +187,7 @@ void prusa_command(uint8_t slot, const char* cmd);     // "pause", "resume", "st
 
 // ---- moonraker.cpp: Snapmaker U1 / Klipper (own task) ----
 void     moonraker_start();
-void     moonraker_command(uint8_t slot, const char* cmd);   // "pause", "resume", "stop", "speed 100"
+void     moonraker_command(uint8_t slot, const char* cmd);   // "pause", "resume", "stop", "speed 100", "light 0|1"
 uint16_t moonraker_port(uint8_t slot);                       // port that answered (0: none yet)
 void     moonraker_url_encode(const char* in, char* out, size_t n);
 

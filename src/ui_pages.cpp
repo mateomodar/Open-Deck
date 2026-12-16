@@ -77,6 +77,7 @@ static void buildFilamentList() {
     char title[80];
     if (id >= 254) snprintf(title, sizeof(title), "External spool");
     else if (id >= 128) snprintf(title, sizeof(title), "AMS HT %d", id - 127);
+    else if (id == AMS_TOOLHEADS) snprintf(title, sizeof(title), "Toolheads");
     else if (id < 4) snprintf(title, sizeof(title), "AMS %c", 'A' + id);
     else snprintf(title, sizeof(title), "AMS %d", id);
     for (uint8_t a = 0; a < st.amsCount; a++) {
@@ -100,6 +101,7 @@ static void buildFilamentList() {
       char nm[16];
       if (id >= 254) snprintf(nm, sizeof(nm), "EXT");
       else if (id >= 128) snprintf(nm, sizeof(nm), "HT%d", id - 127);
+      else if (id == AMS_TOOLHEADS) snprintf(nm, sizeof(nm), "T%d", t.slot + 1);
       else if (id < 4) snprintf(nm, sizeof(nm), "%c%d", 'A' + id, t.slot + 1);
       else snprintf(nm, sizeof(nm), "%d", t.slot + 1);
       slotChip(filList, t, aok && t.ams == aAms && t.slot == aSlot, nm);
