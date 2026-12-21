@@ -8,19 +8,23 @@
 //   idle / offline       : drawing of the printer / WiFi symbol, temperatures
 // Finished / failed stay until dismissed; the printer then counts as idle.
 // Drag: press and hold the 6 dots at the top of a card. New printers: Settings.
+// Compact cards (setting "Printer cards"): all 8 on one screen, 2 rows of 4. No ring: the
+// preview image sits left, percent and time left right of it, a progress bar below.
 #include "ui.h"
 #include "printer_art.h"
 
-#define GRID_X   12
-#define GRID_Y   8
-#define GAP      10
+#define GRID_X   PX(12)
+#define GRID_Y   PX(8)
+#define GAP      PX(10)
 #define CARD_W   ((CONTENT_W - 2 * GRID_X - 3 * GAP) / 4)
-#define CARD_H   404
-#define RING     160
-#define RING_Y   92
+#define CARD_H   (g_set.compact ? CARD_HC : PX(404))
+// compact: two rows fill the content area (incl. its bottom padding of PX(12))
+#define CARD_HC  ((CONTENT_H - GRID_Y - GAP - PX(12)) / 2)
+#define RING     PX(160)
+#define RING_Y   PX(92)
 #define RCX      (CARD_W / 2)                 // ring center
-#define BELOW_Y  (RING_Y + RING + 10)         // area below the ring
-#define TEMPS_Y  (CARD_H - 72)
+#define BELOW_Y  (RING_Y + RING + PX(10))         // area below the ring
+#define TEMPS_Y  (CARD_H - PX(72))
 
 struct Card {
   lv_obj_t *card = nullptr, *name, *state, *wifi, *more, *handle;
@@ -29,6 +33,7 @@ struct Card {
   lv_obj_t *act, *actLbl;
   lv_obj_t *finImg, *finBadge, *finTitle, *finTime;
   lv_obj_t *temps, *noz, *bed, *amsDot, *amsV;
+  lv_obj_t *bar = nullptr;                                // compact: progress bar
   lv_obj_t *nozIco, *bedIco, *nozCap, *bedCap, *amsCap;   // resin printers: other icons and captions
   int8_t   resin = -1;                                    // what the cells show now (-1 not set)
   int8_t   pos = -1;
@@ -45,7 +50,7 @@ static lv_point_t grabOff;
 //  arcs; squeezing them with a transform was slow (every frame), so the ring is computed
 //  here only when the percentage or color changes, with smooth edges and round ends.
 // ---------------------------------------------------------------------
-#define RING_W 8
+#define RING_W PX(8)
 static uint8_t*       ringBuf[MAX_PRINTERS];
 static lv_image_dsc_t ringDsc[MAX_PRINTERS];
 static int16_t        ringPct[MAX_PRINTERS];
@@ -176,7 +181,7 @@ static void handleEvent(lv_event_t* e) {
     grabOff.y = p.y - ga.y1 + sy - lv_obj_get_y(c.card);
     lv_obj_move_foreground(c.card);
     lv_obj_set_style_border_color(c.card, C_TEXT, 0);
-    lv_obj_set_style_border_width(c.card, 2, 0);
+    lv_obj_set_style_border_width(c.card, PX(2), 0);
     lv_obj_remove_flag(grid, LV_OBJ_FLAG_SCROLLABLE);
   } else if (code == LV_EVENT_PRESSING && dragSlot == s) {
     int x = p.x - ga.x1 - grabOff.x;
@@ -223,15 +228,287 @@ static lv_obj_t* centered(lv_obj_t* parent, const lv_font_t* f, lv_color_t col, 
 static lv_obj_t* tempCell(lv_obj_t* parent, int x, int w, ArtIcon icon, const char* cap, lv_obj_t** ico,
                           lv_obj_t** capLbl) {
   lv_obj_t* i = lv_image_create(parent);   // drawn icon (nozzle / bed)
-  lv_image_set_src(i, icon_art(icon, 22, C_DIM));
-  lv_obj_align(i, LV_ALIGN_TOP_MID, x + w / 2 - CARD_W / 2, 5);
+  lv_image_set_src(i, icon_art(icon, PX(22), C_DIM));
+  lv_obj_align(i, LV_ALIGN_TOP_MID, x + w / 2 - CARD_W / 2, PX(5));
   lv_obj_t* v = ui_label(parent, S14, C_TEXT, "");
-  lv_obj_align(v, LV_ALIGN_TOP_MID, x + w / 2 - CARD_W / 2, 30);
+  lv_obj_align(v, LV_ALIGN_TOP_MID, x + w / 2 - CARD_W / 2, PX(30));
   lv_obj_t* c = ui_label(parent, F11, C_DIM, cap);
-  lv_obj_align(c, LV_ALIGN_TOP_MID, x + w / 2 - CARD_W / 2, 49);
+  lv_obj_align(c, LV_ALIGN_TOP_MID, x + w / 2 - CARD_W / 2, PX(49));
   *ico = i;
   *capLbl = c;
   return v;
+}
+
+// ---------------------------------------------------------------------
+//  Compact card (all 8 printers on one screen)
+// ---------------------------------------------------------------------
+#define C_PIC_X  PX(10)
+#define C_PIC_Y  PX(52)
+#define C_COL_X  (C_PIC_X + TW(THUMB_S) + PX(8))   // text column right of the image
+#define C_COL_W  (CARD_W - C_COL_X - PX(6))
+#define C_BAR_Y  (C_PIC_Y + THUMB_S + PX(5))
+#define C_TMP_Y  (C_BAR_Y + PX(9))
+
+static void show(lv_obj_t* o, bool on);
+
+static lv_obj_t* colLabel(lv_obj_t* k, const lv_font_t* f, lv_color_t col, int y) {
+  lv_obj_t* l = ui_label(k, f, col, "");
+  lv_obj_set_pos(l, C_COL_X, y);
+  lv_obj_set_width(l, C_COL_W);
+  lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+  return l;
+}
+
+// value + caption, no icon (compact)
+static lv_obj_t* tempCellC(lv_obj_t* parent, int x, int w, const char* cap, lv_obj_t** capLbl) {
+  lv_obj_t* v = ui_label(parent, S14, C_TEXT, "");
+  lv_obj_align(v, LV_ALIGN_TOP_MID, x + w / 2 - CARD_W / 2, 0);
+  lv_obj_t* c = ui_label(parent, F11, C_DIM, cap);
+  lv_obj_align(c, LV_ALIGN_TOP_MID, x + w / 2 - CARD_W / 2, PX(17));
+  *capLbl = c;
+  return v;
+}
+
+static void buildCompact(uint8_t s, Card& c, lv_obj_t* k, void* u) {
+  c.handle = ui_drag_dots(k, C_FAINT);
+  lv_obj_set_pos(c.handle, CARD_W / 2 - PX(13), 0);
+  lv_obj_add_flag(c.handle, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_ext_click_area(c.handle, PX(12));
+  lv_obj_remove_flag(c.handle, LV_OBJ_FLAG_SCROLL_CHAIN);
+  lv_obj_remove_flag(c.handle, LV_OBJ_FLAG_EVENT_BUBBLE);
+  lv_obj_add_event_cb(c.handle, handleEvent, LV_EVENT_ALL, u);
+
+  c.name = ui_label(k, B18, C_TEXT, "");
+  lv_obj_set_pos(c.name, PX(12), PX(14));
+  lv_obj_set_width(c.name, CARD_W - PX(72));
+  lv_label_set_long_mode(c.name, LV_LABEL_LONG_DOT);
+  lv_obj_set_height(c.name, lv_font_get_line_height(B18));
+  c.state = ui_label(k, S12, C_DIM, "");
+  lv_obj_set_pos(c.state, PX(12), PX(36));
+  lv_obj_set_width(c.state, CARD_W - PX(24));
+  lv_label_set_long_mode(c.state, LV_LABEL_LONG_DOT);
+  c.wifi = ui_label(k, I20, C_TEXT, ICO_WIFI);
+  lv_obj_set_pos(c.wifi, CARD_W - PX(60), PX(15));
+  c.more = ui_icon_button(k, ICO_MORE_VERT, I24, C_TEXT);
+  lv_obj_set_pos(c.more, CARD_W - PX(40), PX(8));
+  lv_obj_set_size(c.more, PX(34), PX(36));
+  lv_obj_add_event_cb(c.more, moreClick, LV_EVENT_CLICKED, u);
+
+  // left: preview image / printer drawing / state symbol
+  c.ringBox = ui_box(k, C_PIC_X, C_PIC_Y, TW(THUMB_S), THUMB_S);
+  lv_obj_remove_flag(c.ringBox, LV_OBJ_FLAG_CLICKABLE);
+  c.img = lv_image_create(c.ringBox);
+  lv_image_set_inner_align(c.img, LV_IMAGE_ALIGN_CENTER);
+  lv_obj_set_size(c.img, TW(THUMB_S), THUMB_S);
+  lv_obj_remove_flag(c.img, LV_OBJ_FLAG_CLICKABLE);
+  c.art = lv_image_create(c.ringBox);
+  lv_image_set_inner_align(c.art, LV_IMAGE_ALIGN_CENTER);
+  lv_obj_set_size(c.art, TW(THUMB_S), THUMB_S);
+  lv_obj_remove_flag(c.art, LV_OBJ_FLAG_CLICKABLE);
+  c.sym = ui_label(c.ringBox, I48, C_DIM, "");
+  lv_obj_center(c.sym);
+
+  // right: percent, time left, finish time - or the state in words
+  c.pct = colLabel(k, B24, C_TEXT, C_PIC_Y + PX(2));
+  c.remV = colLabel(k, S16, C_TEXT, C_PIC_Y + PX(34));
+  c.remL = colLabel(k, F11, C_DIM, C_PIC_Y + PX(53));
+  lv_label_set_text(c.remL, "REMAINING");
+  c.eta = colLabel(k, F12, C_DIM, C_PIC_Y + PX(69));
+  c.symTxt = colLabel(k, S14, C_DIM, 0);
+  lv_label_set_long_mode(c.symTxt, LV_LABEL_LONG_WRAP);
+  c.symSub = colLabel(k, F12, C_DIM, 0);
+  lv_label_set_long_mode(c.symSub, LV_LABEL_LONG_WRAP);
+
+  c.bar = lv_bar_create(k);
+  lv_obj_set_size(c.bar, CARD_W - PX(24), PX(6));
+  lv_obj_set_pos(c.bar, PX(12), C_BAR_Y);
+  lv_bar_set_range(c.bar, 0, 100);
+  lv_obj_set_style_radius(c.bar, PX(3), 0);
+  lv_obj_set_style_radius(c.bar, PX(3), LV_PART_INDICATOR);
+  lv_obj_set_style_bg_color(c.bar, C_PANEL2, 0);
+  lv_obj_set_style_bg_opa(c.bar, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_opa(c.bar, LV_OPA_COVER, LV_PART_INDICATOR);
+  lv_obj_set_style_anim_duration(c.bar, 0, 0);
+  lv_obj_remove_flag(c.bar, LV_OBJ_FLAG_CLICKABLE);
+
+  // bottom: Resume / Dismiss / Edit printer, or the temperatures
+  c.act = lv_button_create(k);
+  lv_obj_remove_style_all(c.act);
+  lv_obj_set_size(c.act, CARD_W - PX(24), CARD_H - C_TMP_Y - PX(4));   // below the progress bar
+  lv_obj_set_pos(c.act, PX(12), C_TMP_Y - PX(2));
+  lv_obj_set_style_radius(c.act, PX(10), 0);
+  lv_obj_set_style_bg_color(c.act, C_PANEL2, 0);
+  lv_obj_set_style_bg_opa(c.act, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(c.act, C_PRESSED, LV_STATE_PRESSED);
+  lv_obj_remove_flag(c.act, LV_OBJ_FLAG_EVENT_BUBBLE);
+  lv_obj_add_event_cb(c.act, actClick, LV_EVENT_CLICKED, u);
+  c.actLbl = ui_label(c.act, S14, C_TEXT, "");
+  lv_obj_center(c.actLbl);
+
+  c.temps = ui_box(k, 0, C_TMP_Y, CARD_W, CARD_H - C_TMP_Y);
+  int cw = (CARD_W - PX(16)) / 3;
+  c.noz = tempCellC(c.temps, PX(8), cw, "NOZZLE", &c.nozCap);
+  c.bed = tempCellC(c.temps, PX(8) + cw, cw, "BED", &c.bedCap);
+  lv_obj_t* ams = lv_button_create(c.temps);   // tap -> Filament page of this printer
+  lv_obj_remove_style_all(ams);
+  lv_obj_set_pos(ams, PX(8) + 2 * cw, PX(-4));
+  lv_obj_set_size(ams, cw, CARD_H - C_TMP_Y + PX(2));
+  lv_obj_set_style_radius(ams, PX(8), 0);
+  lv_obj_set_style_bg_color(ams, C_PRESSED, 0);
+  lv_obj_set_style_bg_opa(ams, LV_OPA_COVER, LV_STATE_PRESSED);
+  lv_obj_add_event_cb(ams, amsClick, LV_EVENT_CLICKED, u);
+  lv_obj_remove_flag(ams, LV_OBJ_FLAG_EVENT_BUBBLE);
+  lv_obj_t* row = ui_box(ams, 0, PX(4), cw, PX(18));   // color dot + slot, centered
+  lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(row, PX(5), 0);
+  lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+  c.amsDot = ui_box(row, 0, 0, TW(PX(12)), PX(12));
+  lv_obj_set_style_radius(c.amsDot, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_opa(c.amsDot, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_color(c.amsDot, C_FAINT, 0);
+  lv_obj_set_style_border_width(c.amsDot, PX(1), 0);
+  c.amsV = ui_label(row, S14, C_TEXT, "");
+  c.amsCap = ui_label(ams, F11, C_DIM, "AMS");
+  lv_obj_align(c.amsCap, LV_ALIGN_TOP_MID, 0, PX(21));
+}
+
+// right column: the state in words (and a second line), vertically centered next to the image
+static void colText(Card& c, const char* txt, const char* sub, lv_color_t col) {
+  lv_obj_set_style_text_font(c.symTxt, strlen(txt) > 9 && !strchr(txt, ' ') ? F11 : S14, 0);   // one long word
+  ui_set_text(c.symTxt, txt);
+  lv_obj_set_style_text_color(c.symTxt, col, 0);
+  ui_set_text(c.symSub, sub);
+  lv_obj_update_layout(c.symTxt);
+  int h1 = lv_obj_get_height(c.symTxt), h2 = sub[0] ? PX(4) + lv_font_get_line_height(F12) * (strlen(sub) > 14 ? 2 : 1) : 0;
+  int y = C_PIC_Y + (THUMB_S - h1 - h2) / 2;
+  lv_obj_set_y(c.symTxt, y);
+  lv_obj_set_y(c.symSub, y + h1 + PX(4));
+}
+
+static void updateCompact(uint8_t s, Card& c) {
+  const PrinterState& st = g_snap[s];
+  JobState j = ui_job(s);
+  bool on = ui_online(s);
+  bool job = jobActive(j) && j != ST_PAUSE;
+  bool fin = j == ST_FINISH;
+  bool auth = !on && st.conn == CONN_AUTH;
+  lv_color_t col = ui_state_color(s);
+  char b[48];
+
+  // action button instead of the temperatures: paused, finished / failed, wrong code
+  const char* act = nullptr;
+  if (j == ST_PAUSE) act = ICO_PLAY " Resume";
+  else if (fin || j == ST_FAILED) act = ICO_CHECK " Dismiss";
+  else if (auth) act = ICO_EDIT " Edit printer";
+  show(c.act, act != nullptr);
+  show(c.temps, act == nullptr);
+  if (act) ui_set_text(c.actLbl, act);
+
+  // progress bar: printing, preparing, paused
+  bool bar = jobActive(j);
+  show(c.bar, bar);
+  if (bar) {
+    lv_bar_set_value(c.bar, constrain((int)st.percent, 0, 100), LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(c.bar, col, LV_PART_INDICATOR);
+  }
+
+  // left: preview image (printing, paused, finished), drawing (idle) or a symbol
+  bool img = (bar || fin) && g_hasThumb[s];
+  bool art = j == ST_IDLE;
+  const char* sym = nullptr;
+  lv_color_t sc = col;
+  if (!img && !art) {
+    if (j == ST_PAUSE) sym = ICO_PAUSE;
+    else if (fin) sym = ICO_CHECK;
+    else if (j == ST_FAILED) sym = ICO_WARNING;
+    else if (job) sym = ICO_PRINT;
+    else if (!on) { sym = auth ? ICO_LOCK : ICO_WIFI_OFF; sc = auth ? col : C_DIM; }
+  }
+  show(c.img, img);
+  show(c.art, art);
+  if (art) lv_image_set_src(c.art, printer_pic(g_art[s], g_snapCfg[s].model, THUMB_S, printer_brand(s)));
+  show(c.sym, sym != nullptr);
+  if (sym) {
+    ui_set_text(c.sym, sym);
+    lv_obj_set_style_text_color(c.sym, sc, 0);
+  }
+
+  // right: percent + time left while printing; else the state in words
+  show(c.pct, bar);
+  show(c.remV, job);
+  show(c.remL, job);
+  show(c.eta, job);
+  show(c.symTxt, !job);
+  show(c.symSub, !job);
+  if (bar) {
+    snprintf(b, sizeof(b), "%d%%", st.percent);
+    ui_set_text(c.pct, b);
+  }
+  if (job) {
+    ui_fmt_duration(st.remainingMin, b, sizeof(b));
+    ui_set_text(c.remV, b);
+    time_t now = time(nullptr);
+    b[0] = 0;
+    if (st.remainingMin >= 0 && now > 1700000000) {
+      time_t f = now + (time_t)st.remainingMin * 60;
+      struct tm t;
+      localtime_r(&f, &t);
+      strftime(b, sizeof(b), "Done %H:%M", &t);
+    }
+    ui_set_text(c.eta, b);
+  } else if (j == ST_PAUSE) {
+    colText(c, "PAUSED", "", col);
+    lv_obj_set_y(c.pct, C_PIC_Y + PX(14));
+    lv_obj_set_y(c.symTxt, C_PIC_Y + PX(48));
+  } else if (fin) {
+    b[0] = 0;
+    if (st.finishedAt) {
+      struct tm t, n;
+      time_t now = time(nullptr);
+      localtime_r(&st.finishedAt, &t);
+      localtime_r(&now, &n);
+      if (t.tm_yday == n.tm_yday && t.tm_year == n.tm_year) strftime(b, sizeof(b), "Today %H:%M", &t);
+      else strftime(b, sizeof(b), "%d.%m. %H:%M", &t);
+    }
+    colText(c, "FINISHED", b, col);
+  } else if (j == ST_FAILED) colText(c, "FAILED", "Check printer", col);
+  else if (j == ST_IDLE) colText(c, "READY", "", C_DIM);
+  else if (!on) {
+    const char* sub = auth && printer_brand(s) == BRAND_ANYCUBIC ? "Turn on at printer" : "";
+    colText(c, auth ? ui_state_text(s) : (st.conn == CONN_CONNECTING ? "CONNECTING" : "OFFLINE"), sub, auth ? col : C_DIM);
+  } else colText(c, ui_state_text(s), "", col);
+  if (job) lv_obj_set_y(c.pct, C_PIC_Y + PX(2));
+
+  // temperatures + active filament (resin: UV LED, vat, layer)
+  bool resin = ui_resin(s);
+  if (c.resin != (int8_t)resin) {
+    c.resin = resin;
+    lv_label_set_text(c.nozCap, resin ? "UV LED" : "NOZZLE");
+    lv_label_set_text(c.bedCap, resin ? "VAT" : "BED");
+    lv_label_set_text(c.amsCap, resin ? "LAYER" : "AMS");
+    show(c.amsDot, !resin);
+  }
+  if (resin) {
+    ui_fmt_temp(on ? st.uvLed : NAN, b, sizeof(b));
+    ui_set_text(c.noz, b);
+    ui_fmt_temp(on ? st.vat : NAN, b, sizeof(b));
+    ui_set_text(c.bed, b);
+    if (on && st.layer >= 0 && st.totalLayers > 0 && jobActive(j)) snprintf(b, sizeof(b), "%d/%d", st.layer, st.totalLayers);
+    else strcpy(b, "\xE2\x80\x94");
+    ui_set_text(c.amsV, b);
+    return;
+  }
+  ui_fmt_temp(on ? st.nozzle : NAN, b, sizeof(b));
+  ui_set_text(c.noz, b);
+  ui_fmt_temp(on ? st.bed : NAN, b, sizeof(b));
+  ui_set_text(c.bed, b);
+  uint32_t tc;
+  bool ok;
+  ui_tray_text(st, b, sizeof(b), tc, ok);
+  if (!on) ok = false;
+  ui_set_text(c.amsV, ok ? b : "\xE2\x80\x94");
+  lv_obj_set_style_bg_color(c.amsDot, ok ? lv_color_hex(tc) : C_PANEL, 0);
 }
 
 static void buildCard(uint8_t s, int pos) {
@@ -240,34 +517,40 @@ static void buildCard(uint8_t s, int pos) {
   c.pos = pos;
   void* u = (void*)(intptr_t)s;
   lv_obj_t* k = ui_panel(grid, slotX(pos), slotY(pos), CARD_W, CARD_H);
-  lv_obj_set_style_radius(k, g_theme.radius, 0);
+  lv_obj_set_style_radius(k, PX(g_theme.radius), 0);
   c.card = k;
   lv_obj_add_flag(k, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(k, cardClick, LV_EVENT_CLICKED, u);
+  if (g_set.compact) {
+    buildCompact(s, c, k, u);
+    cards_update(s);
+    cards_update_thumb(s);
+    return;
+  }
 
   // drag handle top middle
   c.handle = ui_drag_dots(k, C_FAINT);
-  lv_obj_set_pos(c.handle, CARD_W / 2 - 13, 6);
+  lv_obj_set_pos(c.handle, CARD_W / 2 - PX(13), PX(6));
   lv_obj_add_flag(c.handle, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_ext_click_area(c.handle, 16);
+  lv_obj_set_ext_click_area(c.handle, PX(16));
   lv_obj_remove_flag(c.handle, LV_OBJ_FLAG_SCROLL_CHAIN);
   lv_obj_remove_flag(c.handle, LV_OBJ_FLAG_EVENT_BUBBLE);
   lv_obj_add_event_cb(c.handle, handleEvent, LV_EVENT_ALL, u);
 
   c.name = ui_label(k, B20, C_TEXT, "");
-  lv_obj_set_pos(c.name, 16, 30);
-  lv_obj_set_width(c.name, CARD_W - 84);
+  lv_obj_set_pos(c.name, PX(16), PX(30));
+  lv_obj_set_width(c.name, CARD_W - PX(84));
   lv_label_set_long_mode(c.name, LV_LABEL_LONG_DOT);
   lv_obj_set_height(c.name, lv_font_get_line_height(lv_obj_get_style_text_font(c.name, LV_PART_MAIN)));   // one line, "..."
   c.state = ui_label(k, S14, C_DIM, "");
-  lv_obj_set_pos(c.state, 16, 58);
-  lv_obj_set_width(c.state, CARD_W - 32);
+  lv_obj_set_pos(c.state, PX(16), PX(58));
+  lv_obj_set_width(c.state, CARD_W - PX(32));
   lv_label_set_long_mode(c.state, LV_LABEL_LONG_DOT);
   c.wifi = ui_label(k, I20, C_TEXT, ICO_WIFI);
-  lv_obj_set_pos(c.wifi, CARD_W - 64, 32);
+  lv_obj_set_pos(c.wifi, CARD_W - PX(64), PX(32));
   c.more = ui_icon_button(k, ICO_MORE_VERT, I24, C_TEXT);
-  lv_obj_set_pos(c.more, CARD_W - 42, 22);
-  lv_obj_set_size(c.more, 36, 40);
+  lv_obj_set_pos(c.more, CARD_W - PX(42), PX(22));
+  lv_obj_set_size(c.more, PX(36), PX(40));
   lv_obj_add_event_cb(c.more, moreClick, LV_EVENT_CLICKED, u);
 
   // ring: drawn by renderRing() as an image (elliptical so it looks round on the panel)
@@ -278,30 +561,30 @@ static void buildCard(uint8_t s, int pos) {
   ringPct[s] = -1;
   c.ringBox = ui_box(k, RCX - RING / 2, RING_Y, RING, RING);   // contents of the ring
   lv_obj_remove_flag(c.ringBox, LV_OBJ_FLAG_CLICKABLE);
-  c.pct = centered(c.ringBox, B24, C_TEXT, "", 16);
+  c.pct = centered(c.ringBox, B24, C_TEXT, "", PX(16));
   c.img = lv_image_create(c.ringBox);
   lv_image_set_inner_align(c.img, LV_IMAGE_ALIGN_CENTER);
   lv_obj_set_size(c.img, THUMB_S, THUMB_S);
-  lv_obj_align(c.img, LV_ALIGN_TOP_MID, 0, 50);
+  lv_obj_align(c.img, LV_ALIGN_TOP_MID, 0, PX(50));
   lv_obj_remove_flag(c.img, LV_OBJ_FLAG_CLICKABLE);
   c.art = lv_image_create(c.ringBox);   // printer drawing when idle
   lv_image_set_inner_align(c.art, LV_IMAGE_ALIGN_CENTER);
   lv_obj_set_size(c.art, THUMB_S, THUMB_S);
-  lv_obj_align(c.art, LV_ALIGN_TOP_MID, 0, 18);
+  lv_obj_align(c.art, LV_ALIGN_TOP_MID, 0, PX(18));
   lv_obj_remove_flag(c.art, LV_OBJ_FLAG_CLICKABLE);
-  c.sym = centered(c.ringBox, I48, C_DIM, "", 34);
-  c.symTxt = centered(c.ringBox, S16, C_DIM, "", 88);
-  c.symSub = centered(c.ringBox, F12, C_DIM, "", 110);
+  c.sym = centered(c.ringBox, I48, C_DIM, "", PX(34));
+  c.symTxt = centered(c.ringBox, S16, C_DIM, "", PX(88));
+  c.symSub = centered(c.ringBox, F12, C_DIM, "", PX(110));
 
   // below the ring: time left (printing) or an action button
-  c.remV = centered(k, B20, C_TEXT, "", BELOW_Y + 4);
-  c.remL = centered(k, F11, C_DIM, "REMAINING", BELOW_Y + 30);
-  c.eta = centered(k, F12, C_DIM, "", BELOW_Y + 46);
+  c.remV = centered(k, B20, C_TEXT, "", BELOW_Y + PX(4));
+  c.remL = centered(k, F11, C_DIM, "REMAINING", BELOW_Y + PX(30));
+  c.eta = centered(k, F12, C_DIM, "", BELOW_Y + PX(46));
   c.act = lv_button_create(k);
   lv_obj_remove_style_all(c.act);
-  lv_obj_set_size(c.act, CARD_W - 40, 42);
-  lv_obj_align(c.act, LV_ALIGN_TOP_MID, 0, BELOW_Y + 8);
-  lv_obj_set_style_radius(c.act, 10, 0);
+  lv_obj_set_size(c.act, CARD_W - PX(40), PX(42));
+  lv_obj_align(c.act, LV_ALIGN_TOP_MID, 0, BELOW_Y + PX(8));
+  lv_obj_set_style_radius(c.act, PX(10), 0);
   lv_obj_set_style_bg_color(c.act, C_PANEL2, 0);
   lv_obj_set_style_bg_opa(c.act, LV_OPA_COVER, 0);
   lv_obj_set_style_bg_color(c.act, C_PRESSED, LV_STATE_PRESSED);
@@ -316,44 +599,44 @@ static void buildCard(uint8_t s, int pos) {
   lv_obj_set_size(c.finImg, THUMB_F, THUMB_F);
   lv_obj_set_pos(c.finImg, RCX - THUMB_F / 2, RING_Y);
   lv_obj_remove_flag(c.finImg, LV_OBJ_FLAG_CLICKABLE);
-  c.finBadge = ui_box(k, RCX - TW(40) / 2, RING_Y + THUMB_F + 12, TW(40), 40);
+  c.finBadge = ui_box(k, RCX - TW(PX(40)) / 2, RING_Y + THUMB_F + PX(12), TW(PX(40)), PX(40));
   lv_obj_set_style_radius(c.finBadge, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_bg_color(c.finBadge, C_PANEL, 0);
   lv_obj_set_style_bg_opa(c.finBadge, LV_OPA_COVER, 0);
   lv_obj_set_style_border_color(c.finBadge, C_BLUE, 0);
-  lv_obj_set_style_border_width(c.finBadge, 2, 0);
+  lv_obj_set_style_border_width(c.finBadge, PX(2), 0);
   lv_obj_t* chk = ui_label(c.finBadge, I24, C_BLUE, ICO_CHECK);
   lv_obj_center(chk);
-  c.finTitle = centered(k, S16, C_TEXT, "Finished", RING_Y + THUMB_F + 60);
-  c.finTime = centered(k, F14, C_DIM, "", RING_Y + THUMB_F + 82);
+  c.finTitle = centered(k, S16, C_TEXT, "Finished", RING_Y + THUMB_F + PX(60));
+  c.finTime = centered(k, F14, C_DIM, "", RING_Y + THUMB_F + PX(82));
 
   // temperatures + active filament
-  c.temps = ui_box(k, 0, TEMPS_Y, CARD_W, 72);
-  lv_obj_t* line = ui_box(c.temps, 12, 0, CARD_W - 24, 1);
+  c.temps = ui_box(k, 0, TEMPS_Y, CARD_W, PX(72));
+  lv_obj_t* line = ui_box(c.temps, PX(12), 0, CARD_W - PX(24), PX(1));
   lv_obj_set_style_bg_color(line, C_BORDER, 0);
   lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
-  int cw = (CARD_W - 16) / 3;
-  c.noz = tempCell(c.temps, 8, cw, ART_NOZZLE, "NOZZLE", &c.nozIco, &c.nozCap);
-  c.bed = tempCell(c.temps, 8 + cw, cw, ART_BED, "BED", &c.bedIco, &c.bedCap);
+  int cw = (CARD_W - PX(16)) / 3;
+  c.noz = tempCell(c.temps, PX(8), cw, ART_NOZZLE, "NOZZLE", &c.nozIco, &c.nozCap);
+  c.bed = tempCell(c.temps, PX(8) + cw, cw, ART_BED, "BED", &c.bedIco, &c.bedCap);
   // AMS cell: tap -> Filament page of this printer
   lv_obj_t* ams = lv_button_create(c.temps);
   lv_obj_remove_style_all(ams);
-  lv_obj_set_pos(ams, 8 + 2 * cw, 2);
-  lv_obj_set_size(ams, cw, 68);
-  lv_obj_set_style_radius(ams, 10, 0);
+  lv_obj_set_pos(ams, PX(8) + 2 * cw, PX(2));
+  lv_obj_set_size(ams, cw, PX(68));
+  lv_obj_set_style_radius(ams, PX(10), 0);
   lv_obj_set_style_bg_color(ams, C_PRESSED, 0);
   lv_obj_set_style_bg_opa(ams, LV_OPA_COVER, LV_STATE_PRESSED);
   lv_obj_add_event_cb(ams, amsClick, LV_EVENT_CLICKED, u);
   lv_obj_remove_flag(ams, LV_OBJ_FLAG_EVENT_BUBBLE);
-  c.amsDot = ui_box(ams, cw / 2 - TW(18) / 2, 6, TW(18), 18);
+  c.amsDot = ui_box(ams, cw / 2 - TW(PX(18)) / 2, PX(6), TW(PX(18)), PX(18));
   lv_obj_set_style_radius(c.amsDot, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_bg_opa(c.amsDot, LV_OPA_COVER, 0);
   lv_obj_set_style_border_color(c.amsDot, C_FAINT, 0);
-  lv_obj_set_style_border_width(c.amsDot, 1, 0);
+  lv_obj_set_style_border_width(c.amsDot, PX(1), 0);
   c.amsV = ui_label(ams, S14, C_TEXT, "");
-  lv_obj_align(c.amsV, LV_ALIGN_TOP_MID, 0, 28);
+  lv_obj_align(c.amsV, LV_ALIGN_TOP_MID, 0, PX(28));
   lv_obj_t* al = ui_label(ams, F11, C_DIM, "AMS");
-  lv_obj_align(al, LV_ALIGN_TOP_MID, 0, 47);
+  lv_obj_align(al, LV_ALIGN_TOP_MID, 0, PX(47));
   c.amsCap = al;
 
   cards_update(s);
@@ -366,15 +649,18 @@ void cards_build(lv_obj_t* parent) {
   for (auto& c : cards) c = Card();
   grid = parent;
   dragSlot = -1;
+  if (g_set.compact)   // no rings: give their memory back
+    for (uint8_t s = 0; s < MAX_PRINTERS; s++)
+      if (ringBuf[s]) { heap_caps_free(ringBuf[s]); ringBuf[s] = nullptr; ringPct[s] = -1; }
   if (!g_orderCount) {   // printers are added in the settings
     lv_obj_t* ico = ui_label(parent, I48, C_FAINT, ICO_PRINT);
-    lv_obj_align(ico, LV_ALIGN_CENTER, 0, -70);
+    lv_obj_align(ico, LV_ALIGN_CENTER, 0, PX(-70));
     lv_obj_t* t = ui_label(parent, B20, C_TEXT, "No printers yet");
-    lv_obj_align(t, LV_ALIGN_CENTER, 0, -18);
+    lv_obj_align(t, LV_ALIGN_CENTER, 0, PX(-18));
     lv_obj_t* s = ui_label(parent, F14, C_DIM, "Add your printers in the settings.");
-    lv_obj_align(s, LV_ALIGN_CENTER, 0, 12);
+    lv_obj_align(s, LV_ALIGN_CENTER, 0, PX(12));
     lv_obj_t* b = ui_button(parent, ICO_SETTINGS " Open Settings", C_GREEN, true);
-    lv_obj_align(b, LV_ALIGN_CENTER, 0, 66);
+    lv_obj_align(b, LV_ALIGN_CENTER, 0, PX(66));
     lv_obj_add_event_cb(b, openSettings, LV_EVENT_CLICKED, nullptr);
     return;
   }
@@ -388,7 +674,7 @@ void cards_update_thumb(uint8_t s) {
   Card& c = cards[s];
   if (!c.card) return;
   lv_image_set_src(c.img, g_hasThumb[s] ? &g_thS[s] : nullptr);
-  lv_image_set_src(c.finImg, g_hasThumb[s] ? &g_thF[s] : nullptr);
+  if (c.finImg) lv_image_set_src(c.finImg, g_hasThumb[s] ? &g_thF[s] : nullptr);
   cards_update(s);
 }
 
@@ -418,9 +704,10 @@ void cards_update(uint8_t s) {
   // colored card edge: every state except offline (white when idle)
   bool edge = job || j == ST_PAUSE || j == ST_FAILED || fin || j == ST_IDLE || auth;
   if (dragSlot != s) {
-    lv_obj_set_style_border_width(c.card, edge ? 2 : 0, 0);
+    lv_obj_set_style_border_width(c.card, edge ? PX(2) : 0, 0);
     lv_obj_set_style_border_color(c.card, j == ST_IDLE ? C_TEXT : col, 0);
   }
+  if (g_set.compact) { updateCompact(s, c); return; }
 
   // ---- finished: image, check mark, finish time, dismiss ----
   show(c.ring, !fin);
@@ -440,7 +727,7 @@ void cards_update(uint8_t s) {
   show(c.act, act != nullptr);
   if (act) {
     ui_set_text(c.actLbl, act);
-    lv_obj_align(c.act, LV_ALIGN_TOP_MID, 0, fin ? CARD_H - 54 : BELOW_Y + 8);
+    lv_obj_align(c.act, LV_ALIGN_TOP_MID, 0, fin ? CARD_H - PX(54) : BELOW_Y + PX(8));
   }
 
   // time left below the ring (printing / preparing only)
@@ -462,7 +749,7 @@ void cards_update(uint8_t s) {
   }
 
   if (fin) {
-    lv_obj_set_y(c.finBadge, g_hasThumb[s] ? RING_Y + THUMB_F + 12 : RING_Y + 40);
+    lv_obj_set_y(c.finBadge, g_hasThumb[s] ? RING_Y + THUMB_F + PX(12) : RING_Y + PX(40));
     b[0] = 0;
     if (st.finishedAt) {
       struct tm t, n;
@@ -493,7 +780,7 @@ void cards_update(uint8_t s) {
   if (job) {
     snprintf(b, sizeof(b), "%d%%", st.percent);
     ui_set_text(c.pct, b);
-    lv_obj_align(c.pct, LV_ALIGN_TOP_MID, 0, imageInRing ? 16 : 58);
+    lv_obj_align(c.pct, LV_ALIGN_TOP_MID, 0, imageInRing ? PX(16) : PX(58));
   }
 
   const char *sym = nullptr, *txt = "", *sub = "";
@@ -512,7 +799,7 @@ void cards_update(uint8_t s) {
   show(c.symTxt, sym != nullptr);
   show(c.symSub, sym != nullptr && sub[0]);
   if (sym) {
-    lv_obj_align(c.symTxt, LV_ALIGN_TOP_MID, 0, art ? 116 : 90);
+    lv_obj_align(c.symTxt, LV_ALIGN_TOP_MID, 0, art ? PX(116) : PX(90));
     ui_set_text(c.sym, sym);
     lv_obj_set_style_text_color(c.sym, sc, 0);
     ui_set_text(c.symTxt, txt);
@@ -524,7 +811,7 @@ void cards_update(uint8_t s) {
   bool resin = ui_resin(s);
   if (c.resin != (int8_t)resin) {
     c.resin = resin;
-    lv_image_set_src(c.nozIco, icon_art(resin ? ART_UV : ART_NOZZLE, 22, C_DIM));
+    lv_image_set_src(c.nozIco, icon_art(resin ? ART_UV : ART_NOZZLE, PX(22), C_DIM));
     lv_label_set_text(c.nozCap, resin ? "UV LED" : "NOZZLE");
     lv_label_set_text(c.bedCap, resin ? "VAT" : "BED");
     lv_label_set_text(c.amsCap, resin ? "LAYER" : "AMS");

@@ -1,8 +1,8 @@
 #pragma once
-// Fonts are rendered at runtime from the embedded TTF files (LVGL Tiny TTF),
-// so any size works and umlauts are included.
-//   Text:  Inter Medium / SemiBold / Bold, Latin subset (SIL Open Font License)
-//   Icons: Google Material Icons (Apache License 2.0)
+// Text: Inter Medium / SemiBold / Bold, Latin subset (SIL Open Font License), pre-rendered
+//   with hinting in the sizes of the 7 and the 7B (tools/make_fonts.sh -> src/fonts_px/).
+// Icons: Google Material Icons (Apache License 2.0), rendered at runtime from the TTF
+//   (LVGL Tiny TTF), so any size works.
 // Every text font falls back to the icon font, so icons can sit inside text.
 #include <lvgl.h>
 
@@ -16,6 +16,8 @@ void fonts_init();
 #define ICO_SAVER        "\xEE\xA9\x86"   // nights_stay (moon): open the screensaver
 #define ICO_SD           "\xEE\x98\xA3"   // sd_card
 #define ICO_BAR_CHART    "\xEE\x89\x8B"   // insert_chart (statistics)
+#define ICO_FULLSCREEN   "\xEE\x97\x90"   // fullscreen
+#define ICO_FULL_EXIT    "\xEE\x97\x91"   // fullscreen_exit
 
 // Material Icons code points (UTF-8 via \u escapes)
 #define ICO_ADD          ""

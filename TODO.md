@@ -20,11 +20,9 @@ Known issues and planned changes for a later release.
 
 ## Ideas
 
-- [ ] **ESP32-S3-Touch-LCD-7B: test on a real board, then use the whole screen.**
-  Detection and panel setup are in `src/board.cpp` (from Waveshare's 7B demo code: IO expander
-  at 0x24 with registers, panel power EXIO6, 1024 x 600 at 30 MHz). The interface is shown
-  800 x 480 in the middle. Next: a real 1024 x 600 layout, backlight dimming over the
-  expander's PWM register (0x05).
+- [ ] **ESP32-S3-Touch-LCD-7B: backlight dimming** over the expander's PWM register (0x05).
+  Tested on a real board: full 1024 x 600 (interface x 1.25, `PX()` in `src/board.h`),
+  20 MHz pixel clock (30 MHz made the picture jump on every redraw).
 
 - [ ] **Anycubic (beta): test on real printers, then preview images and camera.**
   `src/anycubic.cpp` is written from the protocol descriptions of the Home Assistant

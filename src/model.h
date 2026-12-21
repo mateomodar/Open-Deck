@@ -6,6 +6,7 @@
 #include <freertos/semphr.h>
 #include <math.h>
 #include "config.h"
+#include "board.h"   // PX(), g_pixAspect (screen size of this board)
 
 enum JobState : uint8_t { ST_UNKNOWN, ST_IDLE, ST_PREPARE, ST_RUNNING, ST_PAUSE, ST_FINISH, ST_FAILED };
 enum ConnState : uint8_t { CONN_NONE, CONN_OFFLINE, CONN_CONNECTING, CONN_ONLINE, CONN_AUTH };
@@ -21,13 +22,14 @@ struct PrinterConfig {
 #define MAX_TRAYS 24
 #define MAX_AMS   8
 struct Tray {
-  uint8_t  ams;        // 0-3 AMS, 128+ AMS HT, 254/255 external spool
+  uint8_t  ams;        // 0-3 AMS, 128+ AMS HT, 254/255 external spool, AMS_TOOLHEADS: one spool per toolhead
   uint8_t  slot;
   bool     present;
   uint32_t color;      // 0x00RRGGBB
   char     type[12];   // "PLA", "PETG" ...
   int8_t   remain;     // %, -1 = unknown
 };
+#define AMS_TOOLHEADS 100   // Snapmaker U1: four toolheads, each with its own spool (slot = toolhead)
 struct AmsUnit {
   uint8_t id;
   int8_t  humidity;    // %, or level 1-5 when only the level is known (humidityIsLevel)
@@ -123,6 +125,7 @@ struct Settings {
   uint8_t nightFrom, nightTo;     // hours
   char    saverBg[40];            // screensaver background: "" standard, "*" random, else file in /sd/backgrounds
   uint8_t saverOff;               // 1 = instead of the clock screensaver the screen turns off (tap to wake)
+  uint8_t compact;                // 1 = smaller printer cards: all 8 on one screen (no ring)
 };
 
 extern SemaphoreHandle_t g_mtx;
@@ -186,13 +189,13 @@ void prusa_command(uint8_t slot, const char* cmd);     // "pause", "resume", "st
 
 // ---- moonraker.cpp: Snapmaker U1 / Klipper (own task) ----
 void     moonraker_start();
-void     moonraker_command(uint8_t slot, const char* cmd);   // "pause", "resume", "stop", "speed 100"
+void     moonraker_command(uint8_t slot, const char* cmd);   // "pause", "resume", "stop", "speed 100", "light 0|1"
 uint16_t moonraker_port(uint8_t slot);                       // port that answered (0: none yet)
 void     moonraker_url_encode(const char* in, char* out, size_t n);
 
 // ---- elegoo.cpp: Elegoo printers with SDCP (own task) ----
 void elegoo_start();
-void elegoo_command(uint8_t slot, const char* cmd);       // "pause", "resume", "stop", "speed 100", "light 0|1"
+void elegoo_command(uint8_t slot, const char* cmd);       // "pause", "resume", "stop", "speed 100", "light 0|1", "video 1"
 bool elegoo_is_klipper(const char* modelCode);           // Neptune 4 family: Moonraker instead of SDCP
 bool elegoo_is_resin(const char* modelCode);             // Saturn / Mars / Jupiter
 void elegoo_model_code(const char* machineName, char* out, size_t n);   // "Centauri Carbon" -> "ECC"
@@ -223,13 +226,15 @@ bool net_wifi_connected();
 
 // ---- thumb.cpp ----
 // The 7" panel's pixels are not square: 154.2 x 85.9 mm for 800 x 480 pixels, so a pixel is
-// 0.193 mm wide but only 0.179 mm high. Round things and images are drawn this much narrower.
-#define PIX_ASPECT 0.9286f
+// 0.193 mm wide but only 0.179 mm high (7B, 1024 x 600: 0.151 x 0.143 mm). Round things and
+// images are drawn this much narrower. Set by board_init (g_pixAspect, board.cpp).
+#define PIX_ASPECT g_pixAspect
 #define TW(h) ((int)((h) * PIX_ASPECT + 0.5f))   // width in pixels that looks as wide as h is high
 
-#define THUMB_S 92     // inside the progress ring
-#define THUMB_F 150    // finished card
-#define THUMB_L 210
+// preview image heights (7B: 1.25 times bigger, see PX in board.h)
+#define THUMB_S PX(92)     // inside the progress ring
+#define THUMB_F PX(150)    // finished card
+#define THUMB_L PX(210)
 void thumb_start();
 // UI side: returns true when a new image set is ready for this slot.
 // small/large are ARGB8888 buffers (PSRAM) owned by the caller afterwards; either may be null (= no image).
@@ -247,9 +252,13 @@ void demo_hold(int step);           // stop cycling and show this step (-1: cycl
 bool demo_held();
 void storage_set_demo(bool on);     // takes effect after a restart
 
-// ---- camera.cpp ----
-bool camera_request(uint8_t slot, int maxW, int maxH);   // starts loading one snapshot
-int  camera_take(uint16_t*& px, int& w, int& h, const char*& msg);   // 0 busy, 1 ready (RGB565), -1 failed
+// ---- camera.cpp: live view of one printer's camera ----
+enum CamState : uint8_t { CAM_LOADING, CAM_LIVE, CAM_LOST, CAM_FAILED };   // lost: connecting again
+void     camera_start(uint8_t slot, int maxW, int maxH);   // pictures fit into maxW x maxH
+void     camera_resize(int maxW, int maxH);                // from the next picture on
+void     camera_stop();
+// px: new picture (RGB565, owned by the caller now) or null; msg: the reason when failed
+CamState camera_poll(uint16_t*& px, int& w, int& h, char* msg, size_t n);
 
 // ---- history.cpp ----
 void history_init();

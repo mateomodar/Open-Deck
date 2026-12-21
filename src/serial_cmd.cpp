@@ -17,11 +17,13 @@
 //   check IP      search one address for Creality / Prusa / Klipper / Elegoo printers
 //   theme N       look (0 Bambu Lab, 1 White, 2 Prusa, 3 Colorful), restarts
 //   set K V       bright 40-100, nmode 0-2, nfrom / nto hour, sbg file ("-" = standard, "*" = random),
-//                 soff 0|1 (screensaver: clock / screen off)
+//                 soff 0|1 (screensaver: clock / screen off), cmp 0|1 (8 small printer cards)
 //   sdnew P / sdput P B64   write a file on the SD card (P like /backgrounds/x.jpg), in base64 pieces
 //   backup        write the SD backup now
 //   tap X Y [ms]  simulated finger press at X, Y (screen pixels, default 120 ms)
 //   mem           free memory and the lowest free stack of the UI task so far
+//   bench         time 10 full-screen redraws (render, wait for the frame swap)
+//   pclk [MHz]    show / set the panel pixel clock until restart (7B picture jumps: try 16-30)
 //   demo 1|0      switch test mode on / off (restarts)
 //   docs 1|0      plain top bar (name "Open Deck", no TEST MODE mark) until restart
 //   hold N        test mode: stop cycling, printer i shows state (i + N) % 8; "hold -1" cycles again
@@ -179,7 +181,7 @@ static void runCommand(char* cmd) {
     Serial.println("#OK restarting");
     delay(100);
     ESP.restart();
-  } else if (!strcmp(cmd, "set") && arg) {   // set bright|nmode|nfrom|nto|sbg|soff <value>
+  } else if (!strcmp(cmd, "set") && arg) {   // set bright|nmode|nfrom|nto|sbg|soff|cmp <value>
     char key[12] = "", val[40] = "";
     sscanf(arg, "%11s %39[^\n]", key, val);
     if (!strcmp(key, "bright")) g_set.bright = atoi(val);
@@ -187,6 +189,7 @@ static void runCommand(char* cmd) {
     else if (!strcmp(key, "nfrom")) g_set.nightFrom = atoi(val);
     else if (!strcmp(key, "nto")) g_set.nightTo = atoi(val);
     else if (!strcmp(key, "soff")) g_set.saverOff = atoi(val) ? 1 : 0;
+    else if (!strcmp(key, "cmp")) { g_set.compact = atoi(val) ? 1 : 0; ui_rebuild_printers(); }
     else if (!strcmp(key, "sbg")) strlcpy(g_set.saverBg, strcmp(val, "-") ? val : "", sizeof(g_set.saverBg));
     else { Serial.println("#ERR unknown setting"); return; }
     storage_save_settings();
@@ -237,6 +240,12 @@ static void runCommand(char* cmd) {
                   heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                   heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
                   (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+  }
+  else if (!strcmp(cmd, "bench")) ui_bench("full");
+  else if (!strcmp(cmd, "pclk")) {
+    if (n >= 8 && n <= 40) board_set_pclk((uint32_t)n * 1000000);
+    Serial.printf("#PCLK %lu Hz, picture corrections so far: %lu\n", (unsigned long)board_pclk(),
+                  (unsigned long)board_resync_count());
   }
   else if (!strcmp(cmd, "docs")) { g_docShots = n != 0; ui_rebuild_printers(); }
   else if (!strcmp(cmd, "hold") && g_demo) demo_hold(n);

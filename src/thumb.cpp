@@ -19,6 +19,7 @@
 #include <lvgl.h>
 #define LODEPNG_NO_COMPILE_CPP
 #include <libs/lodepng/lodepng.h>
+#include <miniz.h>   // inflate in the chip's ROM
 
 // ---------------------------------------------------------------------
 //  Hand-over to the UI
@@ -378,6 +379,48 @@ static bool fromCache(uint8_t slot, const char* path) {
   return ok;
 }
 
+// lodepng enlarges its buffer by half when it is almost full, so a 512 x 512 preview needed
+// 2.6 MB for a moment: too much with many printers. The size is known from the PNG header, so
+// the chip's own inflate unpacks into a buffer of exactly that size (2.1 MB in total).
+static unsigned pngInflate(unsigned char** out, size_t* outsize, const unsigned char* in, size_t insize,
+                           const LodePNGDecompressSettings* set) {
+  size_t n = *(const size_t*)set->custom_context, inLen = insize;
+  unsigned char* buf = (unsigned char*)lv_malloc(n);
+  tinfl_decompressor* d = (tinfl_decompressor*)lv_malloc(sizeof(tinfl_decompressor));
+  bool ok = false;
+  if (buf && d) {
+    tinfl_init(d);
+    ok = tinfl_decompress(d, in, &inLen, buf, buf, &n, TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF) ==
+         TINFL_STATUS_DONE;
+  }
+  if (d) lv_free(d);
+  if (!ok) { if (buf) lv_free(buf); return 1; }
+  *out = buf;
+  *outsize = n;
+  return 0;
+}
+
+static unsigned decodePng(unsigned char** out, unsigned* w, unsigned* h, const uint8_t* png, size_t len) {
+  if (len > 33 && !png[28]) {   // not interlaced: one filter byte + the pixels per line
+    static const uint8_t CH[7] = { 1, 0, 3, 1, 2, 0, 4 };   // channels per color type
+    size_t pw = png[16] << 24 | png[17] << 16 | png[18] << 8 | png[19];
+    size_t ph = png[20] << 24 | png[21] << 16 | png[22] << 8 | png[23];
+    size_t bpp = png[25] < 7 ? CH[png[25]] * png[24] : 0;
+    if (bpp && pw && ph && pw <= 4096 && ph <= 4096) {
+      size_t raw = ((pw * bpp + 7) / 8 + 1) * ph;
+      LodePNGState st;
+      lodepng_state_init(&st);   // output: RGBA, 8 bits
+      st.decoder.read_text_chunks = 0;
+      st.decoder.zlibsettings.custom_zlib = pngInflate;
+      st.decoder.zlibsettings.custom_context = &raw;
+      unsigned err = lodepng_decode(out, w, h, &st, png, len);
+      lodepng_state_cleanup(&st);
+      return err;
+    }
+  }
+  return lodepng_decode32(out, w, h, png, len);
+}
+
 // PNG in memory -> three scaled images for the UI
 static bool decodeDeliver(uint8_t slot, const uint8_t* png, size_t len) {
   if (cacheSave[0] && sd_ok() && len < 1024 * 1024) {   // downloaded: keep a copy on the SD card
@@ -389,7 +432,7 @@ static bool decodeDeliver(uint8_t slot, const uint8_t* png, size_t len) {
   // gave a noisy band at the top and a shifted picture.
   unsigned char* out = nullptr;
   unsigned w, h;
-  unsigned err = lodepng_decode32(&out, &w, &h, png, len);
+  unsigned err = decodePng(&out, &w, &h, png, len);
   if (err || !out) {
     unsigned pw = len > 24 ? (png[16] << 24 | png[17] << 16 | png[18] << 8 | png[19]) : 0;
     unsigned ph = len > 24 ? (png[20] << 24 | png[21] << 16 | png[22] << 8 | png[23]) : 0;

@@ -106,24 +106,7 @@ void setup() {
   ui_init();
   lv_timer_handler();
   board_backlight(true);
-  {   // drawing speed: full-screen redraws (what scrolling costs at most)
-    auto bench = [](const char* what) {
-      uint32_t t0 = millis();
-      for (int i = 0; i < 10; i++) {
-        lv_obj_invalidate(lv_screen_active());
-        lv_refr_now(nullptr);
-      }
-      uint32_t ms = (millis() - t0) / 10;
-      uint32_t r, w;
-      board_perf(r, w);
-      Serial.printf("Redraw %-12s %lu ms, render %lu us, swap+wait %lu us\n", what, (unsigned long)ms, (unsigned long)r,
-                    (unsigned long)w);
-    };
-    bench("full");
-    lv_obj_t* scr = lv_screen_active();
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < n; i++) lv_obj_remove_flag(lv_obj_get_child(scr, i), LV_OBJ_FLAG_HIDDEN);
-  }
+  ui_bench("full");
 
   if (g_demo) {
     demo_tick();
@@ -136,7 +119,30 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(OTA_HOSTNAME);
   WiFi.setAutoReconnect(true);
+  // WiFi log for the serial monitor: why a connection fails (reason codes of the WiFi driver:
+  // 201 network not found, 15 / 204 wrong password, 202 security not supported ...)
+  WiFi.onEvent([](arduino_event_id_t ev, arduino_event_info_t info) {
+    static int lastReason = -1;
+    static uint32_t lastLog = 0, fails = 0;
+    if (ev == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+      int r = info.wifi_sta_disconnected.reason;
+      fails++;
+      if (r == 36 && lastReason >= 0) return;   // "leaving": the next retry interrupting, not a new reason
+      if (r != lastReason || millis() - lastLog > 30000) {
+        Serial.printf("[wifi] not connected to \"%s\": reason %d (%lu attempts)\n", g_set.ssid, r, (unsigned long)fails);
+        lastReason = r;
+        lastLog = millis();
+      }
+    } else if (ev == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
+      Serial.printf("[wifi] connected to \"%s\", channel %u\n", g_set.ssid, info.wifi_sta_connected.channel);
+      lastReason = -1;
+      fails = 0;
+    } else if (ev == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+      Serial.printf("[wifi] IP %s, signal %d dBm\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    }
+  });
   if (g_set.ssid[0]) WiFi.begin(g_set.ssid, g_set.pass);
+  else Serial.println("[wifi] no network set up yet");
   configTzTime(g_set.tz, NTP_SERVER);
 
   net_start();
@@ -148,6 +154,20 @@ void setup() {
   thumb_start();
   Serial.printf("Free internal %u, PSRAM %u\n", heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}
+
+// drawing speed: full-screen redraws (what scrolling costs at most); also serial "bench"
+void ui_bench(const char* what) {
+  uint32_t t0 = millis();
+  for (int i = 0; i < 10; i++) {
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(nullptr);
+  }
+  uint32_t ms = (millis() - t0) / 10;
+  uint32_t r, w;
+  board_perf(r, w);
+  Serial.printf("Redraw %-12s %lu ms, render %lu us, swap+wait %lu us\n", what, (unsigned long)ms, (unsigned long)r,
+                (unsigned long)w);
 }
 
 void loop() {

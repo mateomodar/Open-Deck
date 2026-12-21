@@ -6,37 +6,37 @@
 // =====================================================================
 //  Filament: one printer at a time (selector row on top), 4 slots per row
 // =====================================================================
-#define SLOT_W ((CONTENT_W - 24 - 3 * 10) / 4)
+#define SLOT_W ((CONTENT_W - PX(24) - 3 * PX(10)) / 4)
 
 static lv_obj_t* filList = nullptr;
 static int8_t    filSel = -1;   // selected printer slot
 
 static void slotChip(lv_obj_t* parent, const Tray& t, bool active, const char* name) {
-  lv_obj_t* c = ui_box(parent, 0, 0, SLOT_W, 76);
-  lv_obj_set_style_radius(c, 12, 0);
+  lv_obj_t* c = ui_box(parent, 0, 0, SLOT_W, PX(76));
+  lv_obj_set_style_radius(c, PX(12), 0);
   lv_obj_set_style_bg_color(c, C_PANEL, 0);
   lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
   lv_obj_set_style_border_color(c, C_GREEN, 0);
-  lv_obj_set_style_border_width(c, active ? 2 : 0, 0);
-  lv_obj_t* dot = ui_box(c, 14, 16, TW(44), 44);   // TW: looks round on the panel
+  lv_obj_set_style_border_width(c, active ? PX(2) : 0, 0);
+  lv_obj_t* dot = ui_box(c, PX(14), PX(16), TW(PX(44)), PX(44));   // TW: looks round on the panel
   lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_bg_color(dot, lv_color_hex(t.color), 0);
   lv_obj_set_style_bg_opa(dot, t.present ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_color(dot, C_FAINT, 0);
-  lv_obj_set_style_border_width(dot, t.present ? 1 : 2, 0);
+  lv_obj_set_style_border_width(dot, t.present ? PX(1) : PX(2), 0);
   lv_obj_t* n = ui_label(c, F11, active ? C_GREEN : C_DIM, active ? "IN USE" : name);
-  lv_obj_set_pos(n, 70, 12);
+  lv_obj_set_pos(n, PX(70), PX(12));
   if (active) {
     lv_obj_t* n2 = ui_label(c, F11, C_DIM, name);
-    lv_obj_set_pos(n2, 116, 12);
+    lv_obj_set_pos(n2, PX(116), PX(12));
   }
   lv_obj_t* ty = ui_label(c, B18, t.present ? C_TEXT : C_FAINT, t.present ? t.type : "Empty");
-  lv_obj_set_pos(ty, 70, 28);
+  lv_obj_set_pos(ty, PX(70), PX(28));
   if (t.present && t.remain >= 0) {
     char b[16];
     snprintf(b, sizeof(b), "%d%%", t.remain);
     lv_obj_t* r = ui_label(c, F12, C_DIM, b);
-    lv_obj_set_pos(r, 70, 52);
+    lv_obj_set_pos(r, PX(70), PX(52));
   }
 }
 
@@ -77,6 +77,7 @@ static void buildFilamentList() {
     char title[80];
     if (id >= 254) snprintf(title, sizeof(title), "External spool");
     else if (id >= 128) snprintf(title, sizeof(title), "AMS HT %d", id - 127);
+    else if (id == AMS_TOOLHEADS) snprintf(title, sizeof(title), "Toolheads");
     else if (id < 4) snprintf(title, sizeof(title), "AMS %c", 'A' + id);
     else snprintf(title, sizeof(title), "AMS %d", id);
     for (uint8_t a = 0; a < st.amsCount; a++) {
@@ -100,6 +101,7 @@ static void buildFilamentList() {
       char nm[16];
       if (id >= 254) snprintf(nm, sizeof(nm), "EXT");
       else if (id >= 128) snprintf(nm, sizeof(nm), "HT%d", id - 127);
+      else if (id == AMS_TOOLHEADS) snprintf(nm, sizeof(nm), "T%d", t.slot + 1);
       else if (id < 4) snprintf(nm, sizeof(nm), "%c%d", 'A' + id, t.slot + 1);
       else snprintf(nm, sizeof(nm), "%d", t.slot + 1);
       slotChip(filList, t, aok && t.ams == aAms && t.slot == aSlot, nm);
@@ -110,9 +112,9 @@ static void buildFilamentList() {
 void page_filament_build(lv_obj_t* parent) {
   if (filSel < 0 || !g_snapUsed[filSel]) filSel = g_orderCount ? g_order[0] : -1;
   // printer selector
-  lv_obj_t* sel = ui_box(parent, 12, 8, CONTENT_W - 24, 40);
+  lv_obj_t* sel = ui_box(parent, PX(12), PX(8), CONTENT_W - PX(24), PX(40));
   lv_obj_set_flex_flow(sel, LV_FLEX_FLOW_ROW);
-  lv_obj_set_style_pad_column(sel, 8, 0);
+  lv_obj_set_style_pad_column(sel, PX(8), 0);
   lv_obj_add_flag(sel, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_scroll_dir(sel, LV_DIR_HOR);
   lv_obj_set_scrollbar_mode(sel, LV_SCROLLBAR_MODE_OFF);
@@ -125,11 +127,11 @@ void page_filament_build(lv_obj_t* parent) {
 
   filList = lv_obj_create(parent);
   lv_obj_remove_style_all(filList);
-  lv_obj_set_size(filList, CONTENT_W - 24, LV_SIZE_CONTENT);
-  lv_obj_set_pos(filList, 12, 60);
+  lv_obj_set_size(filList, CONTENT_W - PX(24), LV_SIZE_CONTENT);
+  lv_obj_set_pos(filList, PX(12), PX(60));
   lv_obj_set_flex_flow(filList, LV_FLEX_FLOW_ROW_WRAP);
-  lv_obj_set_style_pad_row(filList, 10, 0);
-  lv_obj_set_style_pad_column(filList, 10, 0);
+  lv_obj_set_style_pad_row(filList, PX(10), 0);
+  lv_obj_set_style_pad_column(filList, PX(10), 0);
   lv_obj_remove_flag(filList, LV_OBJ_FLAG_SCROLLABLE);
   buildFilamentList();
 }
@@ -146,7 +148,7 @@ void page_filament_update() {
 // =====================================================================
 #define HIST_FILE  "/hist.bin"
 #define HIST_MAX   100
-#define HIST_THUMB 56
+#define HIST_THUMB PX(56)   // stored per display: a 7B keeps bigger pictures
 #define HIST_TW    TW(HIST_THUMB)   // stored narrower: panel pixels are not square
 
 struct HistRec {
@@ -271,13 +273,13 @@ static void historyStats(lv_obj_t* parent) {
   }
   f.close();
   if (!total) return;
-  lv_obj_t* box = ui_panel(parent, 12, 8, CONTENT_W - 24 - 182, 58);
+  lv_obj_t* box = ui_panel(parent, PX(12), PX(8), CONTENT_W - PX(24 + 182), PX(58));
   lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
   char b[160];
   snprintf(b, sizeof(b), ICO_BAR_CHART "  %d prints   \xC2\xB7   %d %% successful   \xC2\xB7   %lu h %02lu min printing", total,
            ok * 100 / total, (unsigned long)(sec / 3600), (unsigned long)(sec % 3600 / 60));
   lv_obj_t* l = ui_label(box, S14, C_TEXT, b);
-  lv_obj_set_pos(l, 12, 8);
+  lv_obj_set_pos(l, PX(12), PX(8));
   // per printer, most print time first
   for (int i = 0; i < np; i++)
     for (int j = i + 1; j < np; j++)
@@ -290,24 +292,24 @@ static void historyStats(lv_obj_t* parent) {
     strlcat(b, t, sizeof(b));
   }
   l = ui_label(box, F12, C_DIM, b);
-  lv_obj_set_pos(l, 12, 32);
-  lv_obj_set_width(l, CONTENT_W - 24 - 182 - 24);
+  lv_obj_set_pos(l, PX(12), PX(32));
+  lv_obj_set_width(l, CONTENT_W - PX(24 + 182 + 24));
   lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
 }
 
 void page_history_build(lv_obj_t* parent) {
   lv_obj_t* clr = ui_button(parent, ICO_DELETE " Clear history", C_TEXT, false);
-  lv_obj_set_pos(clr, CONTENT_W - 12 - 170, 8);
-  lv_obj_set_width(clr, 170);
+  lv_obj_set_pos(clr, CONTENT_W - PX(12 + 170), PX(8));
+  lv_obj_set_width(clr, PX(170));
   lv_obj_add_event_cb(clr, clearCb, LV_EVENT_CLICKED, nullptr);
   historyStats(parent);
 
   lv_obj_t* list = lv_obj_create(parent);
   lv_obj_remove_style_all(list);
-  lv_obj_set_size(list, CONTENT_W - 24, LV_SIZE_CONTENT);
-  lv_obj_set_pos(list, 12, 76);
+  lv_obj_set_size(list, CONTENT_W - PX(24), LV_SIZE_CONTENT);
+  lv_obj_set_pos(list, PX(12), PX(76));
   lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_row(list, 8, 0);
+  lv_obj_set_style_pad_row(list, PX(8), 0);
   lv_obj_remove_flag(list, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_event_cb(list, histDelete, LV_EVENT_DELETE, nullptr);
 
@@ -315,9 +317,9 @@ void page_history_build(lv_obj_t* parent) {
   size_t n = f ? f.size() / sizeof(HistRec) : 0;
   if (!n) {
     lv_obj_t* ico = ui_label(parent, I48, C_FAINT, ICO_HISTORY);
-    lv_obj_align(ico, LV_ALIGN_CENTER, 0, -30);
+    lv_obj_align(ico, LV_ALIGN_CENTER, 0, PX(-30));
     lv_obj_t* t = ui_label(parent, F14, C_DIM, "Finished and failed prints will show up here.");
-    lv_obj_align(t, LV_ALIGN_CENTER, 0, 20);
+    lv_obj_align(t, LV_ALIGN_CENTER, 0, PX(20));
     if (f) f.close();
     return;
   }
@@ -327,10 +329,10 @@ void page_history_build(lv_obj_t* parent) {
     HistRec r;
     f.seek(i * sizeof(HistRec));
     if (f.read((uint8_t*)&r, sizeof(r)) != sizeof(r)) break;
-    lv_obj_t* row = ui_panel(list, 0, 0, CONTENT_W - 24, 66);
+    lv_obj_t* row = ui_panel(list, 0, 0, CONTENT_W - PX(24), PX(66));
     lv_obj_set_pos(row, 0, 0);
-    lv_obj_t* box = ui_box(row, 8, 4, HIST_THUMB, HIST_THUMB);
-    lv_obj_set_style_radius(box, 8, 0);
+    lv_obj_t* box = ui_box(row, PX(8), PX(4), HIST_THUMB, HIST_THUMB);
+    lv_obj_set_style_radius(box, PX(8), 0);
     lv_obj_set_style_bg_color(box, C_CARD2, 0);
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
     bool img = false;
@@ -362,8 +364,8 @@ void page_history_build(lv_obj_t* parent) {
       lv_obj_center(ph);
     }
     lv_obj_t* nm = ui_label(row, B16, C_TEXT, r.name);
-    lv_obj_set_pos(nm, 80, 12);
-    lv_obj_set_width(nm, 480);
+    lv_obj_set_pos(nm, PX(80), PX(12));
+    lv_obj_set_width(nm, PX(480));
     lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
     char sub[96], when[24], dur[16] = "";
     time_t e = r.end;
@@ -377,16 +379,16 @@ void page_history_build(lv_obj_t* parent) {
       snprintf(sub, sizeof(sub), "%s   \xC2\xB7   %s", r.printer, when);
     }
     lv_obj_t* sl = ui_label(row, F12, C_DIM, sub);
-    lv_obj_set_pos(sl, 80, 36);
+    lv_obj_set_pos(sl, PX(80), PX(36));
     lv_color_t rc = r.result ? C_RED : C_BLUE;
-    lv_obj_t* chip = ui_box(row, 0, 0, LV_SIZE_CONTENT, 28);
-    lv_obj_set_style_radius(chip, 14, 0);
+    lv_obj_t* chip = ui_box(row, 0, 0, LV_SIZE_CONTENT, PX(28));
+    lv_obj_set_style_radius(chip, PX(14), 0);
     lv_obj_set_style_bg_color(chip, rc, 0);
     lv_obj_set_style_bg_opa(chip, LV_OPA_20, 0);
-    lv_obj_set_style_pad_hor(chip, 12, 0);
+    lv_obj_set_style_pad_hor(chip, PX(12), 0);
     lv_obj_t* cl = ui_label(chip, B14, rc, r.result ? ICO_PRIORITY " FAILED" : ICO_CHECK " FINISHED");
     lv_obj_align(cl, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_align(chip, LV_ALIGN_RIGHT_MID, -14, 0);
+    lv_obj_align(chip, LV_ALIGN_RIGHT_MID, PX(-14), 0);
   }
   f.close();
 }
@@ -411,9 +413,9 @@ static lv_obj_t* section(lv_obj_t* list, const char* icon, const char* title) {
   lv_obj_set_size(p, lv_pct(100), LV_SIZE_CONTENT);
   lv_obj_set_style_bg_color(p, C_CARD, 0);
   lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
-  lv_obj_set_style_radius(p, 12, 0);
-  lv_obj_set_style_pad_all(p, 14, 0);
-  lv_obj_set_style_pad_row(p, 10, 0);
+  lv_obj_set_style_radius(p, PX(12), 0);
+  lv_obj_set_style_pad_all(p, PX(14), 0);
+  lv_obj_set_style_pad_row(p, PX(10), 0);
   lv_obj_set_flex_flow(p, LV_FLEX_FLOW_COLUMN);
   lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
   char t[64];
@@ -422,31 +424,33 @@ static lv_obj_t* section(lv_obj_t* list, const char* icon, const char* title) {
   return p;
 }
 
+// h: in pixels of the 7 design (scaled here)
 static lv_obj_t* row(lv_obj_t* parent, int h) {
-  lv_obj_t* r = ui_box(parent, 0, 0, 10, h);
+  lv_obj_t* r = ui_box(parent, 0, 0, PX(10), PX(h));
   lv_obj_set_width(r, lv_pct(100));
   return r;
 }
 
+// w: in pixels of the 7 design (scaled here)
 static lv_obj_t* dropdown(lv_obj_t* parent, const char* opts, int sel, int w) {
   lv_obj_t* d = lv_dropdown_create(parent);
   lv_dropdown_set_options(d, opts);
   lv_dropdown_set_selected(d, sel);
   lv_dropdown_set_symbol(d, ICO_EXPAND_MORE);
-  lv_obj_set_size(d, w, 40);
+  lv_obj_set_size(d, PX(w), PX(40));
   lv_obj_set_style_text_font(d, F14, 0);
   lv_obj_set_style_text_color(d, C_TEXT, 0);
   lv_obj_set_style_bg_color(d, C_CARD2, 0);
   lv_obj_set_style_border_color(d, C_BORDER, 0);
-  lv_obj_set_style_radius(d, 10, 0);
-  lv_obj_set_style_pad_ver(d, 11, 0);
+  lv_obj_set_style_radius(d, PX(10), 0);
+  lv_obj_set_style_pad_ver(d, PX(11), 0);
   lv_obj_t* l = lv_dropdown_get_list(d);
   lv_obj_set_style_text_font(l, F14, 0);
   lv_obj_set_style_bg_color(l, C_CARD2, 0);
   lv_obj_set_style_text_color(l, C_TEXT, 0);
   lv_obj_set_style_border_color(l, C_BORDER, 0);
   lv_obj_set_style_bg_color(l, C_GREEN, LV_PART_SELECTED | LV_STATE_CHECKED);
-  lv_obj_set_style_max_height(l, 260, 0);
+  lv_obj_set_style_max_height(l, PX(260), 0);
   return d;
 }
 
@@ -485,6 +489,10 @@ static const uint8_t BRIGHT[] = { 100, 85, 70, 55, 40 };
 static void brightChanged(lv_event_t* e) {
   g_set.bright = BRIGHT[lv_dropdown_get_selected((lv_obj_t*)lv_event_get_target(e))];
   storage_save_settings();
+}
+static void compactChanged(lv_event_t* e) {
+  g_set.compact = lv_dropdown_get_selected((lv_obj_t*)lv_event_get_target(e)) ? 1 : 0;
+  storage_save_settings();   // the cards are built again when the Printers page opens
 }
 static void nightModeChanged(lv_event_t* e) {
   g_set.nightMode = lv_dropdown_get_selected((lv_obj_t*)lv_event_get_target(e));
@@ -584,13 +592,13 @@ void settings_name_edit() {
   nameTa = ui_textarea(b, "e.g. My Print Farm", false);
   lv_textarea_set_max_length(nameTa, sizeof(g_set.appName) - 1);
   lv_textarea_set_text(nameTa, g_set.appName);
-  lv_obj_set_pos(nameTa, 24, 20);
-  lv_obj_set_width(nameTa, SCREEN_W - 48 - 140);
+  lv_obj_set_pos(nameTa, PX(24), PX(20));
+  lv_obj_set_width(nameTa, SCREEN_W - PX(48 + 140));
   ui_textarea_autocap(nameTa);
   ui_focus(nameTa);
   lv_obj_t* save = ui_button(b, ICO_CHECK " Save", C_GREEN, true);
-  lv_obj_set_pos(save, SCREEN_W - 24 - 124, 22);
-  lv_obj_set_width(save, 124);
+  lv_obj_set_pos(save, SCREEN_W - PX(24 + 124), PX(22));
+  lv_obj_set_width(save, PX(124));
   lv_obj_add_event_cb(save, nameSave, LV_EVENT_CLICKED, nullptr);
   lv_obj_t* kb = ui_keyboard(b, nameTa);
   lv_obj_add_event_cb(kb, nameSave, LV_EVENT_READY, nullptr);
@@ -599,10 +607,10 @@ void settings_name_edit() {
 void page_settings_build(lv_obj_t* parent) {
   lv_obj_t* list = lv_obj_create(parent);
   lv_obj_remove_style_all(list);
-  lv_obj_set_size(list, CONTENT_W - 24, LV_SIZE_CONTENT);
-  lv_obj_set_pos(list, 12, 4);
+  lv_obj_set_size(list, CONTENT_W - PX(24), LV_SIZE_CONTENT);
+  lv_obj_set_pos(list, PX(12), PX(4));
   lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_row(list, 10, 0);
+  lv_obj_set_style_pad_row(list, PX(10), 0);
   lv_obj_remove_flag(list, LV_OBJ_FLAG_SCROLLABLE);
   char b[128];
 
@@ -626,17 +634,17 @@ void page_settings_build(lv_obj_t* parent) {
     uint8_t slot = g_order[p];
     r = row(s, 48);
     lv_obj_t* n = ui_label(r, B16, C_TEXT, g_snapCfg[slot].name);
-    lv_obj_set_pos(n, 0, 2);
+    lv_obj_set_pos(n, 0, PX(2));
     char mt[48];
     brandModelText(printer_brand(slot), g_snapCfg[slot].model, mt, sizeof(mt));
     snprintf(b, sizeof(b), "%s   \xC2\xB7   %s   \xC2\xB7   %s", mt, g_snapCfg[slot].ip, ui_state_text(slot));
     lv_obj_t* d = ui_label(r, F12, C_DIM, b);
-    lv_obj_set_pos(d, 0, 26);
+    lv_obj_set_pos(d, 0, PX(26));
     lv_obj_t* del = ui_button(r, ICO_DELETE, C_RED, false);
     lv_obj_align(del, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_add_event_cb(del, removePrinter, LV_EVENT_CLICKED, (void*)(intptr_t)slot);
     lv_obj_t* ed = ui_button(r, ICO_EDIT "  Edit", C_TEXT, false);
-    lv_obj_align(ed, LV_ALIGN_RIGHT_MID, -70, 0);
+    lv_obj_align(ed, LV_ALIGN_RIGHT_MID, PX(-70), 0);
     lv_obj_add_event_cb(ed, editPrinter, LV_EVENT_CLICKED, (void*)(intptr_t)slot);
   }
   r = row(s, 40);
@@ -665,7 +673,7 @@ void page_settings_build(lv_obj_t* parent) {
   lv_obj_align(dd, LV_ALIGN_RIGHT_MID, 0, 0);
   lv_obj_add_event_cb(dd, saverChanged, LV_EVENT_VALUE_CHANGED, nullptr);
   lv_obj_t* pv = ui_button(r, ICO_VISIBILITY " Preview", C_TEXT, false);
-  lv_obj_align(pv, LV_ALIGN_RIGHT_MID, -270, 0);
+  lv_obj_align(pv, LV_ALIGN_RIGHT_MID, PX(-270), 0);
   lv_obj_add_event_cb(pv, [](lv_event_t*) { saver_preview(); }, LV_EVENT_CLICKED, nullptr);
   r = row(s, 44);
   l = ui_label(r, F14, C_DIM, "Screensaver shows");
@@ -698,6 +706,14 @@ void page_settings_build(lv_obj_t* parent) {
   lv_obj_align(dd, LV_ALIGN_RIGHT_MID, 0, 0);
   lv_obj_add_event_cb(dd, themeChanged, LV_EVENT_VALUE_CHANGED, nullptr);
 
+  // printer cards: large with ring (4 per screen) or compact (all 8 on one screen)
+  r = row(s, 44);
+  l = ui_label(r, F14, C_DIM, "Printer cards");
+  lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
+  dd = dropdown(r, "Large - 4 per screen\nCompact - all 8 on one screen", g_set.compact ? 1 : 0, 340);
+  lv_obj_align(dd, LV_ALIGN_RIGHT_MID, 0, 0);
+  lv_obj_add_event_cb(dd, compactChanged, LV_EVENT_VALUE_CHANGED, nullptr);
+
   // brightness
   r = row(s, 44);
   l = ui_label(r, F14, C_DIM, "Brightness");
@@ -724,13 +740,13 @@ void page_settings_build(lv_obj_t* parent) {
     }
   }
   lv_obj_t* hTo = dropdown(r, hours, g_set.nightTo % 24, 110);
-  lv_obj_align(hTo, LV_ALIGN_RIGHT_MID, -262, 0);
+  lv_obj_align(hTo, LV_ALIGN_RIGHT_MID, PX(-262), 0);
   lv_obj_add_event_cb(hTo, nightToChanged, LV_EVENT_VALUE_CHANGED, nullptr);
   lv_obj_t* hFrom = dropdown(r, hours, g_set.nightFrom % 24, 110);
-  lv_obj_align(hFrom, LV_ALIGN_RIGHT_MID, -400, 0);
+  lv_obj_align(hFrom, LV_ALIGN_RIGHT_MID, PX(-400), 0);
   lv_obj_add_event_cb(hFrom, nightFromChanged, LV_EVENT_VALUE_CHANGED, nullptr);
   l = ui_label(r, F14, C_DIM, "to");
-  lv_obj_align(l, LV_ALIGN_RIGHT_MID, -378, 0);
+  lv_obj_align(l, LV_ALIGN_RIGHT_MID, PX(-378), 0);
 
   // ---- SD card ----
   s = section(list, ICO_SD, "SD card");
@@ -739,7 +755,7 @@ void page_settings_build(lv_obj_t* parent) {
     l = ui_label(r, F14, C_DIM, "No SD card found. With a card (FAT32): own screensaver backgrounds,\n"
                                 "preview images kept over restarts and a backup of printers and settings.");
     lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_set_height(r, 48);
+    lv_obj_set_height(r, PX(48));
   } else {
     r = row(s, 44);
     char inf[128];
@@ -774,14 +790,14 @@ void page_settings_build(lv_obj_t* parent) {
     char info[180];
     backup_info(info, sizeof(info));
     l = ui_label(r, F12, C_DIM, info);
-    lv_obj_set_width(l, 450);
+    lv_obj_set_width(l, PX(450));
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
     lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
     btn = ui_button(r, ICO_RESTART " Restore", C_TEXT, false);
     lv_obj_align(btn, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_add_event_cb(btn, restoreCb, LV_EVENT_CLICKED, nullptr);
     btn = ui_button(r, ICO_SD " Back up now", C_TEXT, false);
-    lv_obj_align(btn, LV_ALIGN_RIGHT_MID, -140, 0);
+    lv_obj_align(btn, LV_ALIGN_RIGHT_MID, PX(-140), 0);
     lv_obj_add_event_cb(btn, backupCb, LV_EVENT_CLICKED, nullptr);
   }
 
@@ -793,7 +809,7 @@ void page_settings_build(lv_obj_t* parent) {
                       : "Shows 8 sample printers that step through every status.\nWiFi and your printers are paused while it is on.");
   lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
   lv_obj_t* sw = lv_switch_create(r);
-  lv_obj_set_size(sw, 64, 34);
+  lv_obj_set_size(sw, PX(64), PX(34));
   lv_obj_align(sw, LV_ALIGN_RIGHT_MID, 0, 0);
   lv_obj_set_style_bg_color(sw, C_PANEL2, 0);
   lv_obj_set_style_bg_color(sw, C_ORANGE, LV_PART_INDICATOR | LV_STATE_CHECKED);

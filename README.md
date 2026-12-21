@@ -22,8 +22,8 @@ Hardware: **Waveshare ESP32-S3-Touch-LCD-7** (800×480 touch, ESP32-S3, 16 MB fl
 | **Look "White"** | **Look "Colorful"** |
 | ![Look Prusa](docs/screenshots/look-prusa.png) | ![Own screensaver background](docs/screenshots/saver-photo.png) |
 | **Look "Prusa"** | **Own screensaver background** from the SD card |
-| ![Printer settings](docs/screenshots/printer-form.png) | |
-| **Printer settings:** maker, connection, picture on the card | |
+| ![Printer settings](docs/screenshots/printer-form.png) | ![Compact cards](docs/screenshots/printers-compact.png) |
+| **Printer settings:** maker, connection, picture on the card | **Compact cards:** all 8 printers on one screen |
 
 *Screenshots taken directly from the display (`tools/screenshot.py`).*
 
@@ -42,23 +42,23 @@ Hardware: **Waveshare ESP32-S3-Touch-LCD-7** (800×480 touch, ESP32-S3, 16 MB fl
 
 **Klipper and Snapmaker U1 owners wanted:** the Klipper support is written from the standard Moonraker API, which the U1 runs as well. If you can help, see [docs/snapmaker-u1-beta-testers.md](docs/snapmaker-u1-beta-testers.md). Choose **"Klipper"** as the brand. The Snapmaker 2.0 (A150 / A250 / A350), J1 and Artisan use other, undocumented protocols and are not supported.
 
-**Elegoo owners wanted (beta):** the Elegoo support is written from Elegoo's published SDCP V3 protocol and tested against a simulator, not on a real printer yet. Choose **"Elegoo"** as the brand; the printer is found by the network search, or enter its IP address. Resin printers show UV LED and vat temperature and the layer count instead of nozzle, bed and filament; they have no light and no speed buttons. Not yet supported: **Centauri Carbon 2** (other protocol with access code), older resin printers that still use SDCP over MQTT (e.g. Mars 4 Ultra), preview images and camera of SDCP printers.
+**Elegoo owners wanted (beta):** the Elegoo support is written from Elegoo's published SDCP V3 protocol and tested against a simulator, not on a real printer yet. Choose **"Elegoo"** as the brand; the printer is found by the network search, or enter its IP address. Resin printers show UV LED and vat temperature and the layer count instead of nozzle, bed and filament; they have no light and no speed buttons. Not yet supported: **Centauri Carbon 2** (other protocol with access code), older resin printers that still use SDCP over MQTT (e.g. Mars 4 Ultra), preview images of SDCP printers, camera of the resin printers.
 
 **Anycubic owners wanted (beta):** written from the published descriptions of Anycubic's local protocols and tested against a simulator, not on a real printer yet. Choose **"Anycubic"** as the brand. **Kobra:** switch on **LAN mode** on the printer first (printer screen → Settings → Network → LAN mode); without it the card shows "LAN MODE OFF". Note that the Anycubic app / cloud cannot be used while LAN mode is on. Shown: progress, layers, time left, temperatures, fans, speed mode (Silent / Standard / Sport), light and the ACE filament colors; pause, resume, stop. **Photon Mono X / X 6K / SE:** progress, layers, time left; pause, resume, stop (they report no temperatures). The **Kobra 2 / Kobra 2 Neo** with stock firmware have no local interface; with the community firmware **Rinkhals** they run Moonraker: add them as **"Klipper"**. Not yet: preview images, camera, newer Photon models (Mono M5s, M7) that only use the cloud.
 
 ## Features
 
 **Overview**
-- Up to **8 printers** as cards, 4 per row, scroll for more. Hold the 6 dots on a card and drag it to change the order.
+- Up to **8 printers** as cards, 4 per row, scroll for more. Or choose **compact cards** (Settings → Display & Time → Printer cards): all 8 printers on one screen, with a progress bar instead of the ring. Hold the 6 dots on a card and drag it to change the order.
 - The **card edge color** shows the state: green printing / preparing, yellow paused, red failed, blue finished, white idle, orange wrong access code, no edge offline.
-- **Progress ring** with the **preview image** of the model (in color), time left and finish time.
+- **Progress ring** (compact cards: progress bar) with the **preview image** of the model (in color), time left and finish time.
 - Buttons right on the card: **Resume**, **Dismiss** (finished / failed), **Edit printer** (wrong access code).
 - A **drawing of the printer** when it is idle, one per model (Bambu Lab, Creality, Prusa, Snapmaker U1, generic Klipper, Elegoo Centauri / Neptune / Saturn / Mars, Anycubic Kobra / Kobra S1 / Photon) or a fun one (Open Deck logo, smiley). Chosen automatically from the model, or by hand.
 
 **Details and control**
-- Detail page: nozzle, bed and chamber temperature, fans, print speed (4 steps), light, pause / resume / stop.
-- Loaded filament colors; **Filament page** with all AMS slots of a printer.
-- **Camera snapshot** for printers with a snapshot camera (Bambu A1 / P1, Creality K1 series, Prusa with a camera on PrusaLink, Klipper webcams that offer a JPEG snapshot).
+- Detail page: nozzle, bed and chamber temperature, fans, print speed (4 steps), light (Klipper: an LED or pin named light / lamp), pause / resume / stop.
+- Loaded filament colors; **Filament page** with all AMS slots of a printer (Snapmaker U1: the spool of each toolhead).
+- **Live camera:** the camera button on the detail page shows the picture in the tile, a tap on it full screen. For cameras that send JPEG pictures: Bambu A1 / P1, Creality K1 series, Klipper webcams (MJPEG stream or JPEG snapshot), Elegoo Centauri Carbon (untested), Prusa with a camera on PrusaLink.
 - **History** of finished and failed prints with **statistics**: number of prints, success rate, print time, per printer.
 
 **Display**
@@ -80,7 +80,7 @@ Hardware: **Waveshare ESP32-S3-Touch-LCD-7** (800×480 touch, ESP32-S3, 16 MB fl
 ## What you need
 
 - **Waveshare ESP32-S3-Touch-LCD-7** and a USB-C **data** cable (port labelled **UART**).
-- **ESP32-S3-Touch-LCD-7B (beta, untested):** the same firmware recognizes the 7B (1024 × 600) at start and shows the 800 × 480 interface in the middle of the screen with a black border. Written from Waveshare's 7B documentation and demo code, not tested on the board yet. Flash it over the port **USB TO UART**; if the installer reports "Failed to initialize", try the other position of the UART switch, or hold **BOOT**, press **RESET**, release **BOOT** and connect again. The case is made for the 7.
+- **ESP32-S3-Touch-LCD-7B (beta):** the same firmware recognizes the 7B (1024 × 600) at start and draws the interface 1.25 times bigger, on the whole screen. Tested on the board; no backlight dimming yet. Flash it over the port **USB TO UART**; if the installer reports "Failed to initialize", try the other position of the UART switch, or hold **BOOT**, press **RESET**, release **BOOT** and connect again. The case is made for the 7.
 - Chrome or Edge on a computer (for the web installer).
 - Optional: a microSD card (FAT32) for backgrounds, preview cache and backups.
 - Per printer:
@@ -175,7 +175,7 @@ After the first install the display appears in the network as `open-deck`: `pio 
 - **Printer offline:** check the IP address (it can change with DHCP; Bambu Lab printers are followed automatically), and that printer and display are in the same network.
 - **"Wrong code":** Bambu access code or PrusaLink password is wrong (Klipper: Moonraker wants a login, enter an API key); tap **Edit printer** on the card.
 - **"LAN mode off"** (Anycubic Kobra): switch on LAN mode on the printer (Settings → Network); the display connects again by itself within half a minute.
-- **Camera:** printers that only stream video (Bambu X1 / H2, Creality K2 / SparkX) are not supported; decoding video is too heavy for the display.
+- **Camera:** printers that only stream H.264 video (Bambu X1 / H2 / P2S, Creality K2 / SparkX, Elegoo resin, Anycubic) are not supported; decoding video is too heavy for the display. A few pictures per second are normal, or fewer: the Bambu A1 / P1 cameras send only about one per second or less. The serial log shows picture size, rate and decoding time.
 
 ## Settings at build time (`src/config.h`)
 
@@ -205,9 +205,10 @@ The file holds no personal data: WiFi and printers are entered on the touchscree
 | `src/anycubic.cpp` | Anycubic driver (Kobra LAN mode: HTTP login + MQTT over TLS; Photon: TCP 6000) |
 | `src/discover.cpp` | network search for Creality / Prusa / Klipper / Elegoo / Anycubic |
 | `src/thumb.cpp` | preview images (Bambu FTPS + 3MF, Creality G-code, PrusaLink, Moonraker), SD cache |
-| `src/camera.cpp` | camera snapshots |
+| `src/camera.cpp` | live camera view (JPEG / MJPEG cameras) |
 | `src/storage.cpp`, `src/backup.cpp`, `src/sdcard.cpp` | settings in NVS flash, SD backup, SD card |
 | `src/ui_*.cpp`, `src/saver.cpp`, `src/ui_theme.cpp` | user interface, screensaver, looks |
+| `src/fonts_px/`, `tools/make_fonts.sh` | text fonts, pre-rendered with hinting for the 7 and the 7B (regenerate with the script) |
 | `src/printer_art.cpp` | drawn printer pictures and icons |
 | `src/serial_cmd.cpp`, `tools/screenshot.py` | USB commands and screenshots (testing, documentation) |
 | `web/`, `.github/workflows/build.yml` | web installer; GitHub build and release |
@@ -225,11 +226,11 @@ python tools/screenshot.py COM8 detail.png "detail 0"
 
 Commands that can run before the picture is taken, or in any serial monitor:
 - `tab 0`–`tab 3`, `detail N`, `filament N`, `edit N`, `add`, `name`, `saver`, `close`, `scroll Y`
-- `tap X Y` (simulated touch), `mem` (memory and stack)
+- `tap X Y` (simulated touch), `mem` (memory and stack), `bench` (redraw time), `pclk N` (panel clock in MHz)
 - test mode: `demo 1|0`, `docs 1` (plain top bar), `hold N` (fixed sample states)
-- `theme N`, `set bright|nmode|nfrom|nto|sbg …`, `backup`
+- `theme N`, `set bright|nmode|nfrom|nto|sbg|cmp …`, `backup`
 
-The full list is at the top of `src/serial_cmd.cpp`. Pictures are stretched to 862×480 because the panel's pixels are not square.
+The full list is at the top of `src/serial_cmd.cpp`. Pictures are stretched to 862×480 (7B: 1077×600) because the panel's pixels are not square.
 
 ### Releases
 
@@ -245,5 +246,9 @@ Third-party parts keep their own licenses:
 - Icons: Google Material Icons, Apache License 2.0 (`licenses/MaterialIcons-Apache-2.0.txt`).
 - Libraries (downloaded at build time): LVGL (MIT), ArduinoJson (MIT).
 - Web installer: ESP Web Tools (Apache License 2.0), loaded from a CDN.
+
+## Disclaimer
+
+**Built with the help of AI:** large parts of the code and the documentation of this project were written with the help of an AI assistant (Claude by Anthropic). The table under [Supported printers](#supported-printers) shows what was tested on real printers and what only against a simulator. Use it at your own risk, and please report errors as an issue on GitHub.
 
 Open Deck is an independent project and is not affiliated with or endorsed by Bambu Lab, Creality, Prusa Research, Snapmaker, Elegoo or Anycubic. All product names are trademarks of their owners.
