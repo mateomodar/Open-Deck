@@ -290,7 +290,7 @@ const char* modelName(const char* code) {
   static const char* const MAP[][2] = {
     { "BL-P001", "X1 Carbon" }, { "BL-P002", "X1" }, { "C13", "X1E" },
     { "C11", "P1P" }, { "C12", "P1S" }, { "N1", "A1 mini" }, { "N2S", "A1" },
-    { "O1D", "H2D" }, { "O1S", "H2S" }, { "N10", "H3C" }, { "N7", "P2S" },
+    { "N6", "X2D" }, { "O1C2", "H2C" }, { "O1D", "H2D" }, { "O1S", "H2S" }, { "N10", "H3C" }, { "N7", "P2S" },
     // Creality board codes (the K1 family reports its name directly, e.g. "K1C")
     { "F022", "SparkX i7" }, { "F021", "K2" }, { "F012", "K2 Pro" }, { "F008", "K2 Plus" }, { "F018", "Hi" },
     { "F005", "Ender-3 V3 KE" }, { "F002", "Ender-3 V3 Plus" }, { "F001", "Ender-3 V3" },
