@@ -300,7 +300,7 @@ static void historyStats(lv_obj_t* parent) {
 void page_history_build(lv_obj_t* parent) {
   lv_obj_t* clr = ui_button(parent, ICO_DELETE " Clear history", C_TEXT, false);
   lv_obj_set_pos(clr, CONTENT_W - PX(12 + 170), PX(8));
-  lv_obj_set_width(clr, PX(170));
+  lv_obj_set_size(clr, PX(170), PX(58));
   lv_obj_add_event_cb(clr, clearCb, LV_EVENT_CLICKED, nullptr);
   historyStats(parent);
 
