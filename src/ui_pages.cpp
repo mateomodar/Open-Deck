@@ -253,16 +253,29 @@ static void histDelete(lv_event_t*) {
   for (auto& d : histImg) { if (d.data) free((void*)d.data); memset(&d, 0, sizeof(d)); }
 }
 
+static_assert(sizeof(HistRec) == 108, "Existing history format");
+static uint32_t histSeconds(const HistRec& r) {
+  return r.start && r.end > r.start && r.end - r.start < 14 * 86400 ? r.end - r.start : 0;
+}
+static void histDuration(uint32_t sec, char* b, size_t size) {
+  if (!sec)
+    strlcpy(b, "N/A", size);
+  else if (sec < 60)
+    snprintf(b, size, "%us", (unsigned)sec);
+  else
+    ui_fmt_duration(sec / 60, b, size);
+}
 // statistics over the whole history: prints, success rate, print time; per printer
 static void historyStats(lv_obj_t* parent) {
   File f = FFat.open(HIST_FILE, FILE_READ);
   if (!f) return;
   struct P { char name[32]; uint16_t n, ok; uint32_t sec; } per[MAX_PRINTERS + 4] = {};
-  int np = 0, total = 0, ok = 0;
+  int np = 0, total = 0, ok = 0, timed = 0;
   uint32_t sec = 0;
   HistRec r;
   while (f.read((uint8_t*)&r, sizeof(r)) == sizeof(r)) {
-    uint32_t d = (r.start && r.end > r.start && r.end - r.start < 14 * 86400) ? r.end - r.start : 0;
+    uint32_t d = histSeconds(r);
+    if (d) timed++;
     total++;
     if (!r.result) ok++;
     sec += d;
@@ -276,8 +289,16 @@ static void historyStats(lv_obj_t* parent) {
   lv_obj_t* box = ui_panel(parent, PX(12), PX(8), CONTENT_W - PX(24 + 182), PX(58));
   lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
   char b[160];
-  snprintf(b, sizeof(b), ICO_BAR_CHART "  %d prints   \xC2\xB7   %d %% successful   \xC2\xB7   %lu h %02lu min printing", total,
-           ok * 100 / total, (unsigned long)(sec / 3600), (unsigned long)(sec % 3600 / 60));
+  char duration[24], summary[64];
+  histDuration(sec, duration, sizeof(duration));
+  if (!timed)
+    strlcpy(summary, "Print time unavailable", sizeof(summary));
+  else if (timed < total)
+    snprintf(summary, sizeof(summary), "%s recorded (%d/%d)", duration, timed, total);
+  else
+    snprintf(summary, sizeof(summary), "%s recorded", duration);
+  snprintf(b, sizeof(b), ICO_BAR_CHART "  %d prints   \xC2\xB7   %d %% successful   \xC2\xB7   %s", total,
+           ok * 100 / total, summary);
   lv_obj_t* l = ui_label(box, S14, C_TEXT, b);
   lv_obj_set_pos(l, PX(12), PX(8));
   // per printer, most print time first
@@ -287,8 +308,8 @@ static void historyStats(lv_obj_t* parent) {
   b[0] = 0;
   for (int i = 0; i < np && i < 5; i++) {
     char t[64];
-    snprintf(t, sizeof(t), "%s%s %lu h (%u)", i ? "   \xC2\xB7   " : "", per[i].name, (unsigned long)(per[i].sec / 3600),
-             per[i].n);
+    histDuration(per[i].sec, duration, sizeof(duration));
+    snprintf(t, sizeof(t), "%s%s %s (%u)", i ? "   \xC2\xB7   " : "", per[i].name, duration, per[i].n);
     strlcat(b, t, sizeof(b));
   }
   l = ui_label(box, F12, C_DIM, b);
@@ -372,12 +393,10 @@ void page_history_build(lv_obj_t* parent) {
     struct tm t;
     localtime_r(&e, &t);
     strftime(when, sizeof(when), "%d.%m.%Y %H:%M", &t);
-    if (r.start && r.end > r.start) {
-      ui_fmt_duration((r.end - r.start) / 60, dur, sizeof(dur));
-      snprintf(sub, sizeof(sub), "%s   \xC2\xB7   %s   \xC2\xB7   " ICO_TIMER " %s", r.printer, when, dur);
-    } else {
-      snprintf(sub, sizeof(sub), "%s   \xC2\xB7   %s", r.printer, when);
-    }
+    const uint32_t seconds = histSeconds(r);
+    histDuration(seconds, dur, sizeof(dur));
+    snprintf(sub, sizeof(sub), "%s   \xC2\xB7   %s   \xC2\xB7   " ICO_TIMER " %s%s", r.printer, when,
+             seconds ? dur : "Time unavailable", seconds && r.pad[0] == 1 ? " observed" : "");
     lv_obj_t* sl = ui_label(row, F12, C_DIM, sub);
     lv_obj_set_pos(sl, PX(80), PX(36));
     lv_color_t rc = r.result ? C_RED : C_BLUE;
