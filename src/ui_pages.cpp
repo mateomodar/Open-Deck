@@ -162,6 +162,7 @@ static void thumbPath(uint32_t end, char* p, size_t n) { snprintf(p, n, "/h%lu.b
 
 void history_store(const HistoryEvent& e) {
   HistRec r = {};
+  r.pad[0] = e.observed ? 1 : 0;  // preserve the 108-byte history layout
   r.start = e.start;
   r.end = e.end;
   r.result = e.result;

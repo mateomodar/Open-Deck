@@ -105,6 +105,7 @@ struct Discovered {
 #define MAX_DISCOVERED 12
 
 struct HistoryEvent {
+  bool observed = false;
   uint8_t  slot;
   uint8_t  result;                // 0 finished, 1 failed
   char     name[64];

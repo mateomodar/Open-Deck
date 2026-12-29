@@ -1,6 +1,7 @@
 // Network task: printer search (SSDP), one MQTT-over-TLS connection per printer,
 // status parsing and commands. Runs on core 0; the UI only reads g_state under LOCK.
 #include "model.h"
+#include "print_clock.h"
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <WiFiClientSecure.h>
@@ -12,6 +13,7 @@
 #define KEEPALIVE_S  60
 
 struct Conn {
+  PrintClock timer;
   WiFiClientSecure* tls = nullptr;
   uint8_t  gen = 0xFF;
   bool     mqtt = false;
@@ -184,6 +186,10 @@ static bool applyReport(PrinterState& s, JsonObjectConst p, Conn& c) {
     } else if (ns != ST_FINISH && ns != ST_FAILED) {
       s.finishedAt = 0;
     }
+    if (jobActive(ns) && !jobActive(c.lastJob)) {
+      c.timer.begin(millis());
+      s.startTime = 0;
+    }
     c.lastJob = ns;
     s.state = ns;
     s.hasData = true;
@@ -209,7 +215,12 @@ static bool applyReport(PrinterState& s, JsonObjectConst p, Conn& c) {
   v = p["spd_lvl"];               if (!v.isNull()) s.speedLevel = jInt(v, -1);
   v = p["wifi_signal"];           if (!v.isNull()) s.wifiDbm = jInt(v, 0);
   v = p["print_error"];           if (!v.isNull()) s.printError = (uint32_t)jLong(v, 0);
-  v = p["gcode_start_time"];      if (!v.isNull()) s.startTime = (uint32_t)jLong(v, 0);
+  v = p["gcode_start_time"];
+  if (!v.isNull() && (jobActive(c.lastJob) || ended)) {
+    uint64_t stamp = v.is<const char*>() ? strtoull(v.as<const char*>(), nullptr, 10) : v.as<uint64_t>();
+    c.timer.report(stamp, (uint32_t)time(nullptr));
+    if (c.timer.start) s.startTime = c.timer.start;
+  }
 
   for (JsonObjectConst l : p["lights_report"].as<JsonArrayConst>()) {
     const char* node = l["node"];
@@ -455,8 +466,8 @@ static void handlePublish(uint8_t i, const uint8_t* body, uint32_t rl, uint8_t h
     ev.result = s.state == ST_FAILED ? 1 : 0;
     strlcpy(ev.name, s.model, sizeof(ev.name));
     strlcpy(ev.printer, g_slots[i].cfg.name, sizeof(ev.printer));
-    ev.start = s.startTime;
     ev.end = (uint32_t)time(nullptr);
+    ev.start = conns[i].timer.resolve(ev.end, millis(), ev.observed);
   }
   UNLOCK();
   if (ended) history_queue(ev);
