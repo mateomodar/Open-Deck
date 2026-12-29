@@ -454,7 +454,7 @@ static void updateCompact(uint8_t s, Card& c) {
       time_t f = now + (time_t)st.remainingMin * 60;
       struct tm t;
       localtime_r(&f, &t);
-      strftime(b, sizeof(b), "Done %H:%M", &t);
+      strftime(b, sizeof(b), (g_set.hour12 ? "Done %I:%M %p" : "Done %H:%M"), &t);
     }
     ui_set_text(c.eta, b);
   } else if (j == ST_PAUSE) {
@@ -468,8 +468,10 @@ static void updateCompact(uint8_t s, Card& c) {
       time_t now = time(nullptr);
       localtime_r(&st.finishedAt, &t);
       localtime_r(&now, &n);
-      if (t.tm_yday == n.tm_yday && t.tm_year == n.tm_year) strftime(b, sizeof(b), "Today %H:%M", &t);
-      else strftime(b, sizeof(b), "%d.%m. %H:%M", &t);
+      if (t.tm_yday == n.tm_yday && t.tm_year == n.tm_year)
+        strftime(b, sizeof(b), (g_set.hour12 ? "Today %I:%M %p" : "Today %H:%M"), &t);
+      else
+        strftime(b, sizeof(b), (g_set.hour12 ? "%d.%m. %I:%M %p" : "%d.%m. %H:%M"), &t);
     }
     colText(c, "FINISHED", b, col);
   } else if (j == ST_FAILED) colText(c, "FAILED", "Check printer", col);
@@ -743,7 +745,7 @@ void cards_update(uint8_t s) {
       time_t f = now + (time_t)st.remainingMin * 60;
       struct tm t;
       localtime_r(&f, &t);
-      strftime(b, sizeof(b), "Done at %H:%M", &t);
+      strftime(b, sizeof(b), (g_set.hour12 ? "Done at %I:%M %p" : "Done at %H:%M"), &t);
     }
     ui_set_text(c.eta, b);
   }
@@ -756,8 +758,10 @@ void cards_update(uint8_t s) {
       time_t now = time(nullptr);
       localtime_r(&st.finishedAt, &t);
       localtime_r(&now, &n);
-      if (t.tm_yday == n.tm_yday && t.tm_year == n.tm_year) strftime(b, sizeof(b), "Today %H:%M", &t);
-      else strftime(b, sizeof(b), "%d.%m. %H:%M", &t);
+      if (t.tm_yday == n.tm_yday && t.tm_year == n.tm_year)
+        strftime(b, sizeof(b), (g_set.hour12 ? "Today %I:%M %p" : "Today %H:%M"), &t);
+      else
+        strftime(b, sizeof(b), (g_set.hour12 ? "%d.%m. %I:%M %p" : "%d.%m. %H:%M"), &t);
     }
     ui_set_text(c.finTime, b);
     return;

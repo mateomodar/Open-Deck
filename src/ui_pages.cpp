@@ -371,7 +371,7 @@ void page_history_build(lv_obj_t* parent) {
     time_t e = r.end;
     struct tm t;
     localtime_r(&e, &t);
-    strftime(when, sizeof(when), "%d.%m.%Y %H:%M", &t);
+    strftime(when, sizeof(when), (g_set.hour12 ? "%d.%m.%Y %I:%M %p" : "%d.%m.%Y %H:%M"), &t);
     if (r.start && r.end > r.start) {
       ui_fmt_duration((r.end - r.start) / 60, dur, sizeof(dur));
       snprintf(sub, sizeof(sub), "%s   \xC2\xB7   %s   \xC2\xB7   " ICO_TIMER " %s", r.printer, when, dur);
@@ -604,6 +604,22 @@ void settings_name_edit() {
   lv_obj_add_event_cb(kb, nameSave, LV_EVENT_READY, nullptr);
 }
 
+static lv_obj_t *hourFrom, *hourTo;
+static void refreshHours() {
+  char options[240] = {};
+  for (int i = 0; i < 24; i++) {
+    char t[14];
+    if (g_set.hour12)
+      snprintf(t, sizeof(t), "%s%d %s", i ? "\n" : "", (i + 11) % 12 + 1, i < 12 ? "AM" : "PM");
+    else
+      snprintf(t, sizeof(t), "%s%02d:00", i ? "\n" : "", i);
+    strlcat(options, t, sizeof(options));
+  }
+  lv_dropdown_set_options(hourFrom, options);
+  lv_dropdown_set_options(hourTo, options);
+  lv_dropdown_set_selected(hourFrom, g_set.nightFrom % 24);
+  lv_dropdown_set_selected(hourTo, g_set.nightTo % 24);
+}
 void page_settings_build(lv_obj_t* parent) {
   lv_obj_t* list = lv_obj_create(parent);
   lv_obj_remove_style_all(list);
@@ -706,6 +722,20 @@ void page_settings_build(lv_obj_t* parent) {
   lv_obj_align(dd, LV_ALIGN_RIGHT_MID, 0, 0);
   lv_obj_add_event_cb(dd, themeChanged, LV_EVENT_VALUE_CHANGED, nullptr);
 
+  r = row(s, 44);
+  l = ui_label(r, F14, C_DIM, "Time format");
+  lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
+  dd = dropdown(r, "24-hour\n12-hour (AM / PM)", g_set.hour12 ? 1 : 0, 250);
+  lv_obj_align(dd, LV_ALIGN_RIGHT_MID, 0, 0);
+  lv_obj_add_event_cb(
+      dd,
+      [](lv_event_t* e) {
+        g_set.hour12 = lv_dropdown_get_selected((lv_obj_t*)lv_event_get_target(e)) == 1;
+        storage_save_settings();
+        refreshHours();
+      },
+      LV_EVENT_VALUE_CHANGED, nullptr);
+
   // printer cards: large with ring (4 per screen) or compact (all 8 on one screen)
   r = row(s, 44);
   l = ui_label(r, F14, C_DIM, "Printer cards");
@@ -744,6 +774,9 @@ void page_settings_build(lv_obj_t* parent) {
   lv_obj_add_event_cb(hTo, nightToChanged, LV_EVENT_VALUE_CHANGED, nullptr);
   lv_obj_t* hFrom = dropdown(r, hours, g_set.nightFrom % 24, 110);
   lv_obj_align(hFrom, LV_ALIGN_RIGHT_MID, PX(-400), 0);
+  hourFrom = hFrom;
+  hourTo = hTo;
+  refreshHours();
   lv_obj_add_event_cb(hFrom, nightFromChanged, LV_EVENT_VALUE_CHANGED, nullptr);
   l = ui_label(r, F14, C_DIM, "to");
   lv_obj_align(l, LV_ALIGN_RIGHT_MID, PX(-378), 0);

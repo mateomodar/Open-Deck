@@ -347,13 +347,14 @@ static void updateClock() {
   static const char* const MON[] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
   char b[48];
   bool relayout = false;
-  snprintf(b, sizeof(b), "%02d", t.tm_hour);
+  snprintf(b, sizeof(b), "%02d", g_set.hour12 ? (t.tm_hour + 11) % 12 + 1 : t.tm_hour);
   if (strcmp(lv_label_get_text(hh), b)) { lv_label_set_text(hh, b); relayout = true; }
   snprintf(b, sizeof(b), "%02d", t.tm_min);
   if (strcmp(lv_label_get_text(mm), b)) { lv_label_set_text(mm, b); relayout = true; }
   snprintf(b, sizeof(b), "%02d", t.tm_sec);
   ui_set_text(ss, b);
   snprintf(b, sizeof(b), "%s  \xE2\x80\xA2  %s %02d, %d", DAYS[t.tm_wday], MON[t.tm_mon], t.tm_mday, t.tm_year + 1900);
+  if (g_set.hour12) strlcat(b, t.tm_hour < 12 ? "   AM" : "   PM", sizeof(b));
   if (strcmp(lv_label_get_text(date), b)) { lv_label_set_text(date, b); relayout = true; }
   if (relayout) layoutClock();
 }

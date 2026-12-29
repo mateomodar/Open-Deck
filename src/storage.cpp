@@ -40,6 +40,7 @@ void storage_load() {
   g_set.nightTo = prefs.isKey("nto") ? prefs.getUChar("nto", 7) : 7;
   if (!prefs.isKey("sbg") || !prefs.getString("sbg", g_set.saverBg, sizeof(g_set.saverBg))) g_set.saverBg[0] = 0;
   g_set.saverOff = prefs.isKey("soff") ? prefs.getUChar("soff", 0) : 0;
+  g_set.hour12 = prefs.isKey("hour12") && prefs.getUChar("hour12", 0);
   g_set.compact = prefs.isKey("cmp") ? prefs.getUChar("cmp", 0) : 0;
 
   for (uint8_t i = 0; i < MAX_PRINTERS; i++) {
@@ -132,6 +133,7 @@ void storage_save_settings() {
   putU8("nfrom", g_set.nightFrom);
   putU8("nto", g_set.nightTo);
   putU8("soff", g_set.saverOff);
+  putU8("hour12", g_set.hour12);
   putU8("cmp", g_set.compact);
   if (!prefs.isKey("sbg") || prefs.getString("sbg", "") != String(g_set.saverBg)) prefs.putString("sbg", g_set.saverBg);
   board_resync();

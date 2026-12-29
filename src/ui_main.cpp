@@ -407,10 +407,12 @@ void ui_tick() {
   if (now > 1700000000) {
     struct tm t;
     localtime_r(&now, &t);
-    if (t.tm_min != lastMin) {
-      lastMin = t.tm_min;
+    int key = t.tm_hour * 60 + t.tm_min + 1440 * g_set.hour12;
+    if (key != lastMin) {
+      lastMin = key;
       char b[40];
-      strftime(b, sizeof(b), "%H:%M", &t);
+      strftime(b, sizeof(b), (g_set.hour12 ? "%I:%M %p" : "%H:%M"), &t);
+      lv_obj_set_style_text_font(timeLbl, g_set.hour12 ? S14 : B20, 0);
       ui_set_text(timeLbl, b);
     }
   }

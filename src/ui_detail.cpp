@@ -554,11 +554,11 @@ void detail_update(uint8_t s) {
     time_t fin = now + (time_t)st.remainingMin * 60;
     struct tm t;
     localtime_r(&fin, &t);
-    strftime(b, sizeof(b), "Done at %H:%M", &t);
+    strftime(b, sizeof(b), (g_set.hour12 ? "Done at %I:%M %p" : "Done at %H:%M"), &t);
   } else if (j == ST_FINISH && st.finishedAt) {
     struct tm t;
     localtime_r(&st.finishedAt, &t);
-    strftime(b, sizeof(b), "Finished at %H:%M", &t);
+    strftime(b, sizeof(b), (g_set.hour12 ? "Finished at %I:%M %p" : "Finished at %H:%M"), &t);
   }
   ui_set_text(dFinish, b);
 

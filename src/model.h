@@ -125,6 +125,7 @@ struct Settings {
   uint8_t nightFrom, nightTo;     // hours
   char    saverBg[40];            // screensaver background: "" standard, "*" random, else file in /sd/backgrounds
   uint8_t saverOff;               // 1 = instead of the clock screensaver the screen turns off (tap to wake)
+  uint8_t hour12;
   uint8_t compact;                // 1 = smaller printer cards: all 8 on one screen (no ring)
 };
 
