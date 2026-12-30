@@ -424,6 +424,29 @@ static void syncBack(lv_display_t* disp) {
   staleAll = false;
 }
 
+// Software dimming. RGB565 has 5 bits for red and blue but 6 for green: darkening the
+// channels separately rounds them differently and dark greys turn green. So all three go
+// through the same 5 bit table (green without its lowest bit), and a grey stays a grey.
+static int     dimPercent = 100;
+static uint8_t dimTab[32];
+
+void board_set_dim(int percent) {
+  percent = constrain(percent, 1, 100);
+  if (percent == dimPercent) return;
+  dimPercent = percent;
+  // rounded up from .4: keeps the darkest greys (background / cards) apart
+  for (int i = 0; i < 32; i++) dimTab[i] = (i * percent + 60) / 100;
+  lv_obj_invalidate(lv_screen_active());   // draw everything again
+}
+
+static void dimPixels(uint16_t* p, size_t n) {
+  for (; n; n--, p++) {
+    uint16_t c = *p;
+    uint16_t g = dimTab[(c >> 6) & 31];
+    *p = (dimTab[c >> 11] << 11) | (((g << 1) | (g >> 4)) << 5) | dimTab[c & 31];
+  }
+}
+
 static void flushCb(lv_display_t* disp, const lv_area_t* a, uint8_t* px) {
   uint32_t t = micros();
   static bool firstStrip = true;
@@ -432,6 +455,7 @@ static void flushCb(lv_display_t* disp, const lv_area_t* a, uint8_t* px) {
     syncBack(disp);
   }
   int srcW = lv_area_get_width(a);
+  if (dimPercent < 100) dimPixels((uint16_t*)px, (size_t)srcW * lv_area_get_height(a));
   // clip to the screen
   int x1 = max((int)a->x1, 0), y1 = max((int)a->y1, 0);
   int x2 = min((int)a->x2, SCREEN_W - 1), y2 = min((int)a->y2, SCREEN_H - 1);

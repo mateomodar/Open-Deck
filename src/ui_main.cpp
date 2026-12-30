@@ -274,11 +274,9 @@ static void saverTick() {
 
 // ---------------------------------------------------------------------
 //  Brightness and night mode. The backlight of this board is only on / off, so
-//  "darker" is a black layer with some transparency over everything (it does not
-//  catch touches). Night mode "screen off" switches the backlight off; a touch turns
-//  it on again for 30 seconds.
+//  "darker" makes the picture itself darker (board_set_dim). Night mode "screen off"
+//  switches the backlight off; a touch turns it on again for 30 seconds.
 // ---------------------------------------------------------------------
-static lv_obj_t* dimLayer = nullptr;
 
 bool ui_night_now() {
   if (!g_set.nightMode) return false;
@@ -295,8 +293,7 @@ static void brightnessTick() {
   bool night = ui_night_now();
   int bright = constrain((int)g_set.bright, 40, 100);
   if (night && g_set.nightMode == 1) bright = min(bright, 35);   // night: darker
-  lv_opa_t opa = (lv_opa_t)((100 - bright) * 255 / 100);
-  if (lv_obj_get_style_bg_opa(dimLayer, 0) != opa) lv_obj_set_style_bg_opa(dimLayer, opa, 0);
+  board_set_dim(bright);
   // night: screen off unless touched in the last 30 s
   bool want = !(night && g_set.nightMode == 2 && lv_display_get_inactive_time(nullptr) > 30000);
   if (saver_screen_off()) want = false;   // screensaver "screen off": dark until touched
@@ -324,12 +321,6 @@ void ui_init() {
   lv_obj_set_scrollbar_mode(content, LV_SCROLLBAR_MODE_OFF);
   lv_obj_set_style_pad_bottom(content, PX(12), 0);
   saver_build();
-  // brightness layer: on top of everything, transparent for touches
-  dimLayer = ui_box(lv_layer_sys(), 0, 0, SCREEN_W, SCREEN_H);
-  lv_obj_set_style_bg_color(dimLayer, lv_color_black(), 0);
-  lv_obj_set_style_bg_opa(dimLayer, LV_OPA_TRANSP, 0);
-  lv_obj_remove_flag(dimLayer, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_flag(dimLayer, LV_OBJ_FLAG_IGNORE_LAYOUT);
   ui_rebuild_printers();
 
   if (!g_set.ssid[0]) setup_wifi_open(true);
@@ -407,10 +398,12 @@ void ui_tick() {
   if (now > 1700000000) {
     struct tm t;
     localtime_r(&now, &t);
-    if (t.tm_min != lastMin) {
-      lastMin = t.tm_min;
+    int key = t.tm_hour * 60 + t.tm_min + 1440 * g_set.hour12;
+    if (key != lastMin) {
+      lastMin = key;
       char b[40];
-      strftime(b, sizeof(b), "%H:%M", &t);
+      strftime(b, sizeof(b), (g_set.hour12 ? "%I:%M %p" : "%H:%M"), &t);
+      lv_obj_set_style_text_font(timeLbl, g_set.hour12 ? S14 : B20, 0);
       ui_set_text(timeLbl, b);
     }
   }

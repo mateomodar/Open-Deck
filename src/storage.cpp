@@ -40,6 +40,7 @@ void storage_load() {
   g_set.nightTo = prefs.isKey("nto") ? prefs.getUChar("nto", 7) : 7;
   if (!prefs.isKey("sbg") || !prefs.getString("sbg", g_set.saverBg, sizeof(g_set.saverBg))) g_set.saverBg[0] = 0;
   g_set.saverOff = prefs.isKey("soff") ? prefs.getUChar("soff", 0) : 0;
+  g_set.hour12 = prefs.isKey("hour12") && prefs.getUChar("hour12", 0);
   g_set.compact = prefs.isKey("cmp") ? prefs.getUChar("cmp", 0) : 0;
 
   for (uint8_t i = 0; i < MAX_PRINTERS; i++) {
@@ -132,6 +133,7 @@ void storage_save_settings() {
   putU8("nfrom", g_set.nightFrom);
   putU8("nto", g_set.nightTo);
   putU8("soff", g_set.saverOff);
+  putU8("hour12", g_set.hour12);
   putU8("cmp", g_set.compact);
   if (!prefs.isKey("sbg") || prefs.getString("sbg", "") != String(g_set.saverBg)) prefs.putString("sbg", g_set.saverBg);
   board_resync();
@@ -290,7 +292,7 @@ const char* modelName(const char* code) {
   static const char* const MAP[][2] = {
     { "BL-P001", "X1 Carbon" }, { "BL-P002", "X1" }, { "C13", "X1E" },
     { "C11", "P1P" }, { "C12", "P1S" }, { "N1", "A1 mini" }, { "N2S", "A1" },
-    { "O1D", "H2D" }, { "O1S", "H2S" }, { "N10", "H3C" }, { "N7", "P2S" },
+    { "N6", "X2D" }, { "O1C2", "H2C" }, { "O1D", "H2D" }, { "O1S", "H2S" }, { "N10", "H3C" }, { "N7", "P2S" },
     // Creality board codes (the K1 family reports its name directly, e.g. "K1C")
     { "F022", "SparkX i7" }, { "F021", "K2" }, { "F012", "K2 Pro" }, { "F008", "K2 Plus" }, { "F018", "Hi" },
     { "F005", "Ender-3 V3 KE" }, { "F002", "Ender-3 V3 Plus" }, { "F001", "Ender-3 V3" },

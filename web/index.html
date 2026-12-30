@@ -59,6 +59,12 @@
     transition: transform .15s ease, box-shadow .15s ease;
   }
   esp-web-install-button button[slot="activate"]:hover { transform: translateY(-1px); box-shadow: 0 8px 30px rgba(34, 211, 238, .35); }
+  esp-web-install-button button[slot="activate"]:disabled { opacity: .55; cursor: default; transform: none; }
+  .memory { margin: 18px 0 0; color: var(--dim); font-size: 14px; }
+  .memory select { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 10px; margin-left: 6px; }
+  #status { min-height: 1.5em; margin: 14px 0 0; font-size: 14px; color: var(--accent); }
+  #status.error { color: var(--warn); }
   .hint { color: var(--dim); font-size: 14px; margin: 16px 0 0; }
   .notice { color: var(--warn); }
   h2 { font-size: 18px; margin: 0 0 14px; font-weight: 600; }
@@ -91,11 +97,19 @@
 
   <section class="card install">
     <esp-web-install-button manifest="manifest.json">
-      <button slot="activate">Connect &amp; install</button>
+      <button slot="activate" id="install">Connect &amp; install</button>
       <span slot="unsupported" class="notice">Your browser cannot talk to USB devices. Please use <b>Chrome</b> or <b>Edge</b> on a desktop computer.</span>
       <span slot="not-allowed" class="notice">The installer needs a secure connection (https).</span>
     </esp-web-install-button>
+    <p id="status" role="status"></p>
+    <p class="memory"><label>Flash memory of the board
+      <select id="memory">
+        <option value="auto">Detect automatically</option>
+        <option value="16">16 MB</option>
+        <option value="8">8 MB (test version)</option>
+      </select></label></p>
     <p class="hint">Connect the display with the USB-C port labelled <b>UART</b>, click the button and choose its serial port.</p>
+    <p class="hint">Some boards (reported for hardware <b>V1.1</b>) seem to have 8 MB of flash memory instead of 16 MB. The installer reads the size first and picks the matching version. The 8 MB version is new and untested on such a board: please report whether it works.</p>
     <p class="hint">One firmware for both boards: the <b>ESP32-S3-Touch-LCD-7</b> and (beta) the <b>ESP32-S3-Touch-LCD-7B</b> are told apart at start. 7B: use the port <b>USB TO UART</b>; if the installer cannot connect, try the other position of the UART switch, or hold BOOT, press RESET, release BOOT and connect again.</p>
   </section>
 
@@ -136,6 +150,77 @@
   fetch("manifest.json").then(r => r.json()).then(m => {
     document.getElementById("version").textContent = "Firmware " + m.version;
   }).catch(() => {});
+  // The normal and the 8 MB version need different files, and ESP Web Tools only looks at the
+  // chip type. So the size of the flash is read first, then the matching manifest is installed.
+  const button = document.getElementById("install"), memory = document.getElementById("memory");
+  const installer = document.querySelector("esp-web-install-button");
+  let goOn = false;
+  function status(text, error) {
+    const s = document.getElementById("status");
+    s.textContent = text;
+    s.className = error ? "error" : "";
+  }
+  async function flashSize(port) {   // in MB
+    const { ESPLoader, Transport } = await import("https://unpkg.com/esptool-js@0.7.0/bundle.js");
+    const transport = new Transport(port);
+    const quiet = { clean() {}, write() {}, writeLine() {} };
+    try {
+      const loader = new ESPLoader({ transport, baudrate: 115200, terminal: quiet });
+      const chip = await loader.main();
+      if (!/ESP32-S3/.test(chip)) throw new Error("This is not an ESP32-S3 board (" + chip + ").");
+      const size = await loader.detectFlashSize();
+      await loader.after("hard_reset");
+      return parseInt(size) * (/KB$/.test(size) ? 1 / 1024 : 1);
+    } finally {
+      await transport.disconnect().catch(() => {});
+    }
+  }
+  const choose = size => installer.setAttribute("manifest", size >= 16 ? "manifest.json" : "manifest-8mb.json");
+  function install(size) {   // on to ESP Web Tools
+    choose(size);
+    goOn = true;
+    button.click();
+    goOn = false;
+  }
+  button.addEventListener("click", async e => {
+    if (goOn) return;                       // second click, from install()
+    status("");
+    if (memory.value !== "auto") { choose(+memory.value); return; }   // this click goes on to ESP Web Tools
+    e.stopPropagation();
+    if (!("serial" in navigator) || /Android/.test(navigator.userAgent)) {
+      status("The memory size cannot be detected in this browser. Please choose it below (most boards: 16 MB).", true);
+      return;
+    }
+    let port;
+    try {
+      port = await navigator.serial.requestPort();
+    } catch (err) {
+      status(err.name === "NotFoundError" ? "No port chosen. Is it missing in the list? See “Before you start”." : err.message, true);
+      return;
+    }
+    button.disabled = true;
+    status("Reading the size of the flash memory…");
+    try {
+      const size = await flashSize(port);
+      if (!size) throw new Error("unknown memory chip.");
+      if (size < 8) {
+        status("This board has only " + size + " MB flash memory. Open Deck needs at least 8 MB.", true);
+        button.disabled = false;
+        return;
+      }
+      status("Found " + size + " MB flash memory" + (size < 16 ? ": installing the 8 MB test version." : "."));
+      button.disabled = false;
+      // ESP Web Tools would ask for the port again: give it the one just chosen
+      navigator.serial.requestPort = async () => port;
+      install(size);
+      setTimeout(() => { delete navigator.serial.requestPort; }, 0);
+    } catch (err) {
+      console.error(err);
+      status("Could not read the memory size: " + err.message + " Try again (hold BOOT, press RESET, release BOOT), or choose the size below.", true);
+    }
+    button.disabled = false;
+  });
+
   // link back to the repository this page is served from (user.github.io/repo)
   const host = location.hostname.match(/^([^.]+)\.github\.io$/);
   const repo = location.pathname.split("/").filter(Boolean)[0];

@@ -181,7 +181,7 @@ static void runCommand(char* cmd) {
     Serial.println("#OK restarting");
     delay(100);
     ESP.restart();
-  } else if (!strcmp(cmd, "set") && arg) {   // set bright|nmode|nfrom|nto|sbg|soff|cmp <value>
+  } else if (!strcmp(cmd, "set") && arg) {   // set bright|nmode|nfrom|nto|sbg|soff|h12|cmp <value>
     char key[12] = "", val[40] = "";
     sscanf(arg, "%11s %39[^\n]", key, val);
     if (!strcmp(key, "bright")) g_set.bright = atoi(val);
@@ -189,6 +189,7 @@ static void runCommand(char* cmd) {
     else if (!strcmp(key, "nfrom")) g_set.nightFrom = atoi(val);
     else if (!strcmp(key, "nto")) g_set.nightTo = atoi(val);
     else if (!strcmp(key, "soff")) g_set.saverOff = atoi(val) ? 1 : 0;
+    else if (!strcmp(key, "h12")) { g_set.hour12 = atoi(val) ? 1 : 0; ui_rebuild_printers(); }
     else if (!strcmp(key, "cmp")) { g_set.compact = atoi(val) ? 1 : 0; ui_rebuild_printers(); }
     else if (!strcmp(key, "sbg")) strlcpy(g_set.saverBg, strcmp(val, "-") ? val : "", sizeof(g_set.saverBg));
     else { Serial.println("#ERR unknown setting"); return; }

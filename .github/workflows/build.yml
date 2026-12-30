@@ -54,6 +54,7 @@ jobs:
           cp web/index.html site/
           cp $B/bootloader.bin $B/partitions.bin $B/firmware.bin $B/firmware.factory.bin site/
           cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin site/
+          python web/make_8mb.py $B ~/.platformio/packages/framework-arduinoespressif32/tools site
           python web/make_manifest.py site
           ls -l site
 
@@ -69,6 +70,7 @@ jobs:
           files: |
             site/firmware.factory.bin
             site/firmware.bin
+            site/firmware-8mb.factory.bin
 
   deploy:
     needs: build

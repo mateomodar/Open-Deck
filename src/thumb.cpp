@@ -421,6 +421,57 @@ static unsigned decodePng(unsigned char** out, unsigned* w, unsigned* h, const u
   return lodepng_decode32(out, w, h, png, len);
 }
 
+// The usual preview (RGBA, 8 bits, not interlaced) without lodepng: the lines are restored in
+// the buffer they were unpacked into, so 512 x 512 need 1 MB instead of 2.1 MB.
+// Returns w * h * 4 bytes (lv_free), null: another kind of PNG, damaged or out of memory.
+static uint8_t* unpackRgba(const uint8_t* png, size_t len, unsigned& w, unsigned& h) {
+  if (len < 57 || memcmp(png, "\x89PNG\r\n\x1a\n", 8) || png[24] != 8 || png[25] != 6 || png[28]) return nullptr;
+  auto be32 = [](const uint8_t* p) { return (size_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; };
+  w = be32(png + 16);
+  h = be32(png + 20);
+  if (!w || !h || w > 2048 || h > 2048) return nullptr;
+  uint8_t* z = (uint8_t*)heap_caps_malloc(len, MALLOC_CAP_SPIRAM);   // the data chunks in one piece
+  if (!z) return nullptr;
+  size_t zn = 0;
+  for (size_t p = 8; p + 12 <= len;) {
+    const size_t n = be32(png + p);
+    if (n > len - p - 12 || !memcmp(png + p + 4, "IEND", 4)) break;
+    if (!memcmp(png + p + 4, "IDAT", 4)) { memcpy(z + zn, png + p + 8, n); zn += n; }
+    p += 12 + n;
+  }
+  const size_t row = w * 4, raw = (row + 1) * h;
+  LodePNGDecompressSettings set = {};
+  set.custom_context = &raw;
+  unsigned char* px = nullptr;
+  size_t got = 0;
+  const unsigned err = pngInflate(&px, &got, z, zn, &set);
+  free(z);
+  if (err || !px) return nullptr;
+  bool ok = got == raw;
+  for (unsigned y = 0; ok && y < h; y++) {
+    const uint8_t* s = px + y * (row + 1);   // filter type, then the line; moves up by y + 1 bytes
+    uint8_t* d = px + y * row;
+    const uint8_t* up = y ? d - row : nullptr;
+    const uint8_t f = *s++;
+    if (f > 4) { ok = false; break; }
+    for (size_t x = 0; x < row; x++) {
+      const int a = x >= 4 ? d[x - 4] : 0, b = up ? up[x] : 0;
+      int add = 0;
+      if (f == 1) add = a;
+      else if (f == 2) add = b;
+      else if (f == 3) add = (a + b) >> 1;
+      else if (f == 4) {
+        const int c = up && x >= 4 ? up[x - 4] : 0, pa = abs(b - c), pb = abs(a - c), pc = abs(a + b - 2 * c);
+        add = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      d[x] = s[x] + add;
+    }
+  }
+  if (ok) return px;
+  lv_free(px);
+  return nullptr;
+}
+
 // PNG in memory -> three scaled images for the UI
 static bool decodeDeliver(uint8_t slot, const uint8_t* png, size_t len) {
   if (cacheSave[0] && sd_ok() && len < 1024 * 1024) {   // downloaded: keep a copy on the SD card
@@ -432,8 +483,9 @@ static bool decodeDeliver(uint8_t slot, const uint8_t* png, size_t len) {
   // gave a noisy band at the top and a shifted picture.
   unsigned char* out = nullptr;
   unsigned w, h;
-  unsigned err = decodePng(&out, &w, &h, png, len);
-  if (err || !out) {
+  uint8_t* own = unpackRgba(png, len, w, h);
+  unsigned err = own ? 0 : decodePng(&out, &w, &h, png, len);
+  if (!own && (err || !out)) {
     unsigned pw = len > 24 ? (png[16] << 24 | png[17] << 16 | png[18] << 8 | png[19]) : 0;
     unsigned ph = len > 24 ? (png[20] << 24 | png[21] << 16 | png[22] << 8 | png[23]) : 0;
     Serial.printf("PNG error %u (%s): %u x %u, %u bytes; PSRAM free %u, largest block %u\n", err,
@@ -442,11 +494,12 @@ static bool decodeDeliver(uint8_t slot, const uint8_t* png, size_t len) {
     return false;
   }
   lv_draw_buf_t* db = (lv_draw_buf_t*)out;
-  const uint8_t* rgba = db->data;
+  const uint8_t* rgba = own ? own : db->data;
   uint8_t* s = scaleTo(rgba, w, h, THUMB_S);
   uint8_t* m = scaleTo(rgba, w, h, THUMB_F);
   uint8_t* l = scaleTo(rgba, w, h, THUMB_L);
-  lv_draw_buf_destroy(db);
+  if (own) lv_free(own);
+  else lv_draw_buf_destroy(db);
 #ifdef DEBUG_THUMB_DUMP   // temporary: send the small image over the serial port
   if (s) {
     int sw = TW(THUMB_S), n = sw * THUMB_S * 4;
@@ -733,7 +786,7 @@ static void thumbTask(void*) {
       strlcpy(gf, s.gcodeFile, sizeof(gf));
       strlcpy(st, s.subtask, sizeof(st));
       UNLOCK();
-      if (!want) continue;
+      if (!want || camera_full()) continue;   // full screen camera: no memory left for it, later
       char key[160];
       snprintf(key, sizeof(key), "%s|%s", st, gf);
       if (!strcmp(key, loadedKey[i])) continue;

@@ -58,12 +58,12 @@ Hardware: **Waveshare ESP32-S3-Touch-LCD-7** (800×480 touch, ESP32-S3, 16 MB fl
 **Details and control**
 - Detail page: nozzle, bed and chamber temperature, fans, print speed (4 steps), light (Klipper: an LED or pin named light / lamp), pause / resume / stop.
 - Loaded filament colors; **Filament page** with all AMS slots of a printer (Snapmaker U1: the spool of each toolhead).
-- **Live camera:** the camera button on the detail page shows the picture in the tile, a tap on it full screen. For cameras that send JPEG pictures: Bambu A1 / P1, Creality K1 series, Klipper webcams (MJPEG stream or JPEG snapshot), Elegoo Centauri Carbon (untested), Prusa with a camera on PrusaLink.
-- **History** of finished and failed prints with **statistics**: number of prints, success rate, print time, per printer.
+- **Live camera:** the camera button on the detail page shows the picture in the tile, a tap on it full screen. For cameras that send JPEG pictures: Bambu A1 / P1, Creality K1 series, Klipper webcams (MJPEG stream or JPEG snapshot), Elegoo Centauri Carbon (untested), Prusa with a camera on PrusaLink. **Bambu X1 / H2 / P2S** (tested: H2D, H3C) send H.264 video: Open Deck shows its key frames, about one picture per second. Full screen also shows the printer's name, state, progress, time left, temperatures and filament. Switch on **LAN Only Liveview** in the printer's settings first (LAN Only mode itself can stay off).
+- **History** of finished and failed prints with **statistics**: number of prints, success rate, print time, per printer. If a Bambu Lab printer does not report its start time, the display measures the time itself ("observed").
 
 **Display**
 - **4 looks:** Bambu Lab (dark, green), White, Prusa (dark, orange), Colorful.
-- **Screensaver clock** when nothing is printing: glowing particles, date, one pill per printer. The moon button in the top bar starts it right away. Or choose **"Nothing – screen off"**: the screen turns off and wakes up with a tap.
+- **Screensaver clock** when nothing is printing: glowing particles, date (24-hour or 12-hour AM / PM time), one pill per printer. The moon button in the top bar starts it right away. Or choose **"Nothing – screen off"**: the screen turns off and wakes up with a tap.
 - **Brightness** (100–40 %) and **night mode** (darker, or screen off and tap to wake) for a time window.
 - Text fields with cursor, tap to place it; names start with a capital letter like on a phone.
 
@@ -74,13 +74,14 @@ Hardware: **Waveshare ESP32-S3-Touch-LCD-7** (800×480 touch, ESP32-S3, 16 MB fl
 
 **Setup and updates**
 - Everything is set up on the touchscreen: WiFi with on-screen keyboard, printers via network search or manual entry.
-- **Web installer** for the first install and updates, **firmware updates over WiFi** (OTA).
+- **Web installer** for the first install and updates, **firmware updates over WiFi** (OTA, from PlatformIO; not on boards with 8 MB flash).
 - **Test mode** in the settings: 8 sample printers that step through every state.
 
 ## What you need
 
 - **Waveshare ESP32-S3-Touch-LCD-7** and a USB-C **data** cable (port labelled **UART**).
 - **ESP32-S3-Touch-LCD-7B (beta):** the same firmware recognizes the 7B (1024 × 600) at start and draws the interface 1.25 times bigger, on the whole screen. Tested on the board; no backlight dimming yet. Flash it over the port **USB TO UART**; if the installer reports "Failed to initialize", try the other position of the UART switch, or hold **BOOT**, press **RESET**, release **BOOT** and connect again. The case is made for the 7.
+- **Boards with 8 MB flash (test version):** some boards, reported for hardware V1.1, seem to have 8 MB instead of 16 MB flash; the normal version does not start on them. The web installer reads the size and picks the matching version by itself. All features are the same, only updates over WiFi are missing. Tested with the 8 MB layout on a 16 MB board, not yet on a real 8 MB board: please report whether it works.
 - Chrome or Edge on a computer (for the web installer).
 - Optional: a microSD card (FAT32) for backgrounds, preview cache and backups.
 - Per printer:
@@ -175,7 +176,7 @@ After the first install the display appears in the network as `open-deck`: `pio 
 - **Printer offline:** check the IP address (it can change with DHCP; Bambu Lab printers are followed automatically), and that printer and display are in the same network.
 - **"Wrong code":** Bambu access code or PrusaLink password is wrong (Klipper: Moonraker wants a login, enter an API key); tap **Edit printer** on the card.
 - **"LAN mode off"** (Anycubic Kobra): switch on LAN mode on the printer (Settings → Network); the display connects again by itself within half a minute.
-- **Camera:** printers that only stream H.264 video (Bambu X1 / H2 / P2S, Creality K2 / SparkX, Elegoo resin, Anycubic) are not supported; decoding video is too heavy for the display. A few pictures per second are normal, or fewer: the Bambu A1 / P1 cameras send only about one per second or less. The serial log shows picture size, rate and decoding time.
+- **Camera:** decoding whole H.264 video is too heavy for the display. Of the Bambu X1 / H2 / P2S video it decodes only the key frames (1680×1080, one per second). Not supported: Creality K2 / SparkX (WebRTC), Elegoo resin and Anycubic cameras. A few pictures per second are normal, or fewer: the Bambu A1 / P1 cameras send only about one per second or less. The serial log shows picture size, rate and decoding time.
 
 ## Settings at build time (`src/config.h`)
 
@@ -205,7 +206,8 @@ The file holds no personal data: WiFi and printers are entered on the touchscree
 | `src/anycubic.cpp` | Anycubic driver (Kobra LAN mode: HTTP login + MQTT over TLS; Photon: TCP 6000) |
 | `src/discover.cpp` | network search for Creality / Prusa / Klipper / Elegoo / Anycubic |
 | `src/thumb.cpp` | preview images (Bambu FTPS + 3MF, Creality G-code, PrusaLink, Moonraker), SD cache |
-| `src/camera.cpp` | live camera view (JPEG / MJPEG cameras) |
+| `src/camera.cpp` | live camera view (JPEG / MJPEG cameras, Bambu H.264 video) |
+| `src/rtsp.cpp`, `src/h264i.cpp` | video of Bambu X1 / H2 / P2S: RTSP over TLS, decoder for H.264 key frames |
 | `src/storage.cpp`, `src/backup.cpp`, `src/sdcard.cpp` | settings in NVS flash, SD backup, SD card |
 | `src/ui_*.cpp`, `src/saver.cpp`, `src/ui_theme.cpp` | user interface, screensaver, looks |
 | `src/fonts_px/`, `tools/make_fonts.sh` | text fonts, pre-rendered with hinting for the 7 and the 7B (regenerate with the script) |
@@ -228,13 +230,13 @@ Commands that can run before the picture is taken, or in any serial monitor:
 - `tab 0`–`tab 3`, `detail N`, `filament N`, `edit N`, `add`, `name`, `saver`, `close`, `scroll Y`
 - `tap X Y` (simulated touch), `mem` (memory and stack), `bench` (redraw time), `pclk N` (panel clock in MHz)
 - test mode: `demo 1|0`, `docs 1` (plain top bar), `hold N` (fixed sample states)
-- `theme N`, `set bright|nmode|nfrom|nto|sbg|cmp …`, `backup`
+- `theme N`, `set bright|nmode|nfrom|nto|sbg|soff|h12|cmp …`, `backup`
 
 The full list is at the top of `src/serial_cmd.cpp`. Pictures are stretched to 862×480 (7B: 1077×600) because the panel's pixels are not square.
 
 ### Releases
 
-Every push to `main` builds the firmware on GitHub and updates the web installer. For a new version: raise `FW_VERSION` in `src/config.h`, commit, push, then create a tag like `v0.3.1` (push it, or create it with **Draft a new release** on GitHub). The tag creates a GitHub release with `firmware.factory.bin` (complete image) and `firmware.bin` (update only). One-time setup: repository **Settings → Pages → Source: GitHub Actions**.
+Every push to `main` builds the firmware on GitHub and updates the web installer. For a new version: raise `FW_VERSION` in `src/config.h`, commit, push, then create a tag like `v0.3.1` (push it, or create it with **Draft a new release** on GitHub). The tag creates a GitHub release with `firmware.factory.bin` (complete image, 16 MB flash), `firmware-8mb.factory.bin` (complete image, 8 MB flash) and `firmware.bin` (update only). One-time setup: repository **Settings → Pages → Source: GitHub Actions**.
 
 ## License
 

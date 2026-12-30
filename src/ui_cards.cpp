@@ -454,7 +454,7 @@ static void updateCompact(uint8_t s, Card& c) {
       time_t f = now + (time_t)st.remainingMin * 60;
       struct tm t;
       localtime_r(&f, &t);
-      strftime(b, sizeof(b), "Done %H:%M", &t);
+      strftime(b, sizeof(b), (g_set.hour12 ? "at %I:%M %p" : "Done %H:%M"), &t);   // narrow column: one line
     }
     ui_set_text(c.eta, b);
   } else if (j == ST_PAUSE) {
@@ -468,8 +468,10 @@ static void updateCompact(uint8_t s, Card& c) {
       time_t now = time(nullptr);
       localtime_r(&st.finishedAt, &t);
       localtime_r(&now, &n);
-      if (t.tm_yday == n.tm_yday && t.tm_year == n.tm_year) strftime(b, sizeof(b), "Today %H:%M", &t);
-      else strftime(b, sizeof(b), "%d.%m. %H:%M", &t);
+      if (t.tm_yday == n.tm_yday && t.tm_year == n.tm_year)
+        strftime(b, sizeof(b), (g_set.hour12 ? "Today %I:%M %p" : "Today %H:%M"), &t);
+      else
+        strftime(b, sizeof(b), (g_set.hour12 ? "%d.%m. %I:%M %p" : "%d.%m. %H:%M"), &t);
     }
     colText(c, "FINISHED", b, col);
   } else if (j == ST_FAILED) colText(c, "FAILED", "Check printer", col);
@@ -683,6 +685,28 @@ static void show(lv_obj_t* o, bool on) {
   else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 
+// "Done at 14:05" while printing, "Today 14:05" / "28.12. 14:05" when finished, else empty
+void ui_fmt_when(uint8_t s, char* out, size_t n) {
+  const PrinterState& st = g_snap[s];
+  JobState j = ui_job(s);
+  time_t now = time(nullptr);
+  struct tm t, today;
+  out[0] = 0;
+  if (j == ST_FINISH) {
+    if (!st.finishedAt) return;
+    localtime_r(&st.finishedAt, &t);
+    localtime_r(&now, &today);
+    if (t.tm_yday == today.tm_yday && t.tm_year == today.tm_year)
+      strftime(out, n, (g_set.hour12 ? "Today %I:%M %p" : "Today %H:%M"), &t);
+    else
+      strftime(out, n, (g_set.hour12 ? "%d.%m. %I:%M %p" : "%d.%m. %H:%M"), &t);
+  } else if (jobActive(j) && j != ST_PAUSE && st.remainingMin >= 0 && now > 1700000000) {
+    time_t f = now + (time_t)st.remainingMin * 60;
+    localtime_r(&f, &t);
+    strftime(out, n, (g_set.hour12 ? "Done at %I:%M %p" : "Done at %H:%M"), &t);
+  }
+}
+
 void cards_update(uint8_t s) {
   Card& c = cards[s];
   if (!c.card) return;
@@ -737,28 +761,13 @@ void cards_update(uint8_t s) {
   if (job) {
     ui_fmt_duration(st.remainingMin, b, sizeof(b));
     ui_set_text(c.remV, b);
-    time_t now = time(nullptr);
-    b[0] = 0;
-    if (st.remainingMin >= 0 && now > 1700000000) {
-      time_t f = now + (time_t)st.remainingMin * 60;
-      struct tm t;
-      localtime_r(&f, &t);
-      strftime(b, sizeof(b), "Done at %H:%M", &t);
-    }
+    ui_fmt_when(s, b, sizeof(b));
     ui_set_text(c.eta, b);
   }
 
   if (fin) {
     lv_obj_set_y(c.finBadge, g_hasThumb[s] ? RING_Y + THUMB_F + PX(12) : RING_Y + PX(40));
-    b[0] = 0;
-    if (st.finishedAt) {
-      struct tm t, n;
-      time_t now = time(nullptr);
-      localtime_r(&st.finishedAt, &t);
-      localtime_r(&now, &n);
-      if (t.tm_yday == n.tm_yday && t.tm_year == n.tm_year) strftime(b, sizeof(b), "Today %H:%M", &t);
-      else strftime(b, sizeof(b), "%d.%m. %H:%M", &t);
-    }
+    ui_fmt_when(s, b, sizeof(b));
     ui_set_text(c.finTime, b);
     return;
   }

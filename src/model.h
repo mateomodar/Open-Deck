@@ -105,6 +105,7 @@ struct Discovered {
 #define MAX_DISCOVERED 12
 
 struct HistoryEvent {
+  bool     observed = false;      // start measured by the display, not reported by the printer
   uint8_t  slot;
   uint8_t  result;                // 0 finished, 1 failed
   char     name[64];
@@ -125,6 +126,7 @@ struct Settings {
   uint8_t nightFrom, nightTo;     // hours
   char    saverBg[40];            // screensaver background: "" standard, "*" random, else file in /sd/backgrounds
   uint8_t saverOff;               // 1 = instead of the clock screensaver the screen turns off (tap to wake)
+  uint8_t hour12;                 // 1 = 12-hour clock with AM / PM
   uint8_t compact;                // 1 = smaller printer cards: all 8 on one screen (no ring)
 };
 
@@ -257,8 +259,11 @@ enum CamState : uint8_t { CAM_LOADING, CAM_LIVE, CAM_LOST, CAM_FAILED };   // lo
 void     camera_start(uint8_t slot, int maxW, int maxH);   // pictures fit into maxW x maxH
 void     camera_resize(int maxW, int maxH);                // from the next picture on
 void     camera_stop();
-// px: new picture (RGB565, owned by the caller now) or null; msg: the reason when failed
-CamState camera_poll(uint16_t*& px, int& w, int& h, char* msg, size_t n);
+// px: new picture (RGB565) or null; keep: it still belongs to the camera, else to the caller now
+// drop: this picture must not be used any more, confirm with camera_dropped(); msg: why it failed
+CamState camera_poll(uint16_t*& px, bool& keep, uint16_t*& drop, int& w, int& h, char* msg, size_t n);
+void     camera_dropped();
+bool     camera_full();                                    // open in full screen: takes a lot of memory
 
 // ---- history.cpp ----
 void history_init();

@@ -32,6 +32,7 @@ bool backup_write() {
   s["nto"] = g_set.nightTo;
   s["sbg"] = g_set.saverBg;
   s["soff"] = g_set.saverOff;
+  s["hour12"] = g_set.hour12;
   s["cmp"] = g_set.compact;
   JsonArray order = doc["order"].to<JsonArray>();
   JsonArray arr = doc["printers"].to<JsonArray>();
@@ -90,7 +91,7 @@ void backup_info(char* out, size_t n) {
   if (t > 1700000000) {
     struct tm tm;
     localtime_r(&t, &tm);
-    strftime(when, sizeof(when), " from %d.%m.%Y %H:%M", &tm);
+    strftime(when, sizeof(when), (g_set.hour12 ? " from %d.%m.%Y %I:%M %p" : " from %d.%m.%Y %H:%M"), &tm);
   }
   snprintf(out, n, "Backup%s: %u printer(s) and all settings. Contains the WiFi password and access codes.", when,
            (unsigned)doc["printers"].size());
@@ -137,6 +138,7 @@ bool backup_restore() {
   g_set.nightFrom = s["nfrom"] | g_set.nightFrom;
   g_set.nightTo = s["nto"] | g_set.nightTo;
   g_set.saverOff = s["soff"] | g_set.saverOff;
+  g_set.hour12 = s["hour12"] | g_set.hour12;
   g_set.compact = s["cmp"] | g_set.compact;
   storage_save_wifi();
   storage_save_settings();

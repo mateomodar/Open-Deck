@@ -1,0 +1,9 @@
+# Boards with 8 MB flash (built by web/make_8mb.py). Same places for settings and firmware as in
+# partitions.csv and the same room for history and previews, but only one firmware slot:
+# no updates over WiFi, only over USB (web installer).
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x5000
+otadata,  data, ota,      0xe000,   0x2000
+app0,     app,  ota_0,    0x10000,  0x400000
+ffat,     data, fat,      0x410000, 0x3E0000
+coredump, data, coredump, 0x7F0000, 0x10000

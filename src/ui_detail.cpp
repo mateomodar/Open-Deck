@@ -20,29 +20,143 @@ static const void* detImgSrc = nullptr;
 static lv_obj_t *camBtn = nullptr, *camTile = nullptr;   // on the detail page
 static lv_obj_t *camBox = nullptr, *camImg = nullptr, *camMsgLbl = nullptr, *camSpin = nullptr, *camTag = nullptr,
                 *camFullBtn = nullptr;
+// print info in full screen, bottom left: the same values as on the printer's card
+static lv_obj_t *ciBox = nullptr, *ciName, *ciState, *ciPct, *ciRemain, *ciBar, *ciWhen, *ciIco[2], *ciVal[3], *ciDot;
 static lv_timer_t* camTimer = nullptr;
 static lv_image_dsc_t camDsc;
 static CamState camShown;
 static bool camFull = false;
+static bool camKeep = false;   // the picture belongs to the camera (video)
 
 static void camClose() {
   if (!camBox) return;
-  camera_stop();
   lv_timer_delete(camTimer);
   camTimer = nullptr;
-  lv_obj_delete(camBox);
+  lv_obj_delete(camBox);   // before camera_stop: from then on the picture may be gone
+  camera_stop();
+  ciBox = nullptr;
   camBox = camImg = camMsgLbl = camSpin = camTag = camFullBtn = nullptr;
-  free((void*)camDsc.data);
+  if (!camKeep) free((void*)camDsc.data);
   memset(&camDsc, 0, sizeof(camDsc));
 }
 
 // Pictures come in the size of the view. Right after switching the view (or when memory is
 // short) the picture still has another size: stretch it until the next one arrives.
 static void camFit() {
-  if (!camImg) return;
+  if (!camImg || !camDsc.header.w) return;
   int kw = (camFull ? SCREEN_W : TILE_W) * LV_SCALE_NONE / camDsc.header.w;
   int kh = (camFull ? SCREEN_H : TILE_H) * LV_SCALE_NONE / camDsc.header.h;
   lv_image_set_scale(camImg, min(kw, kh));
+}
+
+static void show(lv_obj_t* o, bool on) {
+  if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+static lv_obj_t* camInfoRow(int gap) {
+  lv_obj_t* r = ui_box(ciBox, 0, 0, LV_PCT(100), LV_SIZE_CONTENT);
+  lv_obj_remove_flag(r, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(r, gap, 0);
+  return r;
+}
+
+static void camInfoBuild() {
+  const lv_color_t white = lv_color_white(), grey = lv_color_hex(0xB8B8B8);   // on the picture: not from the look
+  ciBox = ui_box(camBox, 0, 0, PX(252), LV_SIZE_CONTENT);
+  lv_obj_remove_flag(ciBox, LV_OBJ_FLAG_CLICKABLE);   // a tap there also leaves full screen
+  lv_obj_align(ciBox, LV_ALIGN_BOTTOM_LEFT, PX(10), PX(-10));
+  lv_obj_set_style_bg_color(ciBox, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(ciBox, LV_OPA_70, 0);
+  lv_obj_set_style_radius(ciBox, PX(12), 0);
+  lv_obj_set_style_pad_hor(ciBox, PX(14), 0);
+  lv_obj_set_style_pad_ver(ciBox, PX(10), 0);
+  lv_obj_set_flex_flow(ciBox, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(ciBox, PX(6), 0);
+
+  lv_obj_t* r = camInfoRow(PX(8));
+  ciName = ui_label(r, S16, white, "");
+  lv_label_set_long_mode(ciName, LV_LABEL_LONG_DOT);
+  lv_obj_set_height(ciName, lv_font_get_line_height(S16));
+  lv_obj_set_flex_grow(ciName, 1);
+  ciState = ui_label(r, S12, white, "");
+
+  r = camInfoRow(PX(10));
+  ciPct = ui_label(r, B20, white, "");
+  ciRemain = ui_label(r, F14, white, "");
+  ciBar = lv_bar_create(ciBox);
+  lv_obj_remove_flag(ciBar, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(ciBar, LV_PCT(100), PX(5));
+  lv_obj_set_style_bg_color(ciBar, lv_color_hex(0x505050), 0);
+  lv_obj_set_style_bg_opa(ciBar, LV_OPA_COVER, 0);
+  ciWhen = ui_label(ciBox, F14, grey, "");
+
+  r = camInfoRow(PX(6));
+  for (int i = 0; i < 3; i++) {
+    if (i < 2) ciIco[i] = lv_image_create(r);
+    else {
+      ciDot = ui_box(r, 0, 0, PX(14), PX(14));
+      lv_obj_set_style_radius(ciDot, LV_RADIUS_CIRCLE, 0);
+      lv_obj_set_style_bg_opa(ciDot, LV_OPA_COVER, 0);
+      lv_obj_set_style_border_width(ciDot, 1, 0);
+      lv_obj_set_style_border_color(ciDot, grey, 0);
+    }
+    ciVal[i] = ui_label(r, F14, white, "");
+    if (i < 2) lv_obj_set_style_pad_right(ciVal[i], PX(8), 0);
+  }
+  show(ciBox, false);
+}
+
+static void camInfoUpdate() {
+  if (!ciBox || !camFull) return;
+  const uint8_t s = detSlot;
+  const PrinterState& st = g_snap[s];
+  const JobState j = ui_job(s);
+  const bool on = ui_online(s), resin = ui_resin(s);
+  const bool job = on && jobActive(j);   // also paused
+  char b[48];
+  ui_set_text(ciName, g_snapCfg[s].name);
+  ui_set_text(ciState, ui_state_text(s));
+  lv_obj_set_style_text_color(ciState, j == ST_IDLE ? lv_color_white() : ui_state_color(s), 0);
+  show(lv_obj_get_parent(ciPct), job);
+  show(ciBar, job);
+  if (job) {
+    snprintf(b, sizeof(b), "%d%%", st.percent);
+    ui_set_text(ciPct, b);
+    if (st.remainingMin >= 0) {
+      ui_fmt_duration(st.remainingMin, b, sizeof(b));
+      strlcat(b, " remaining", sizeof(b));
+    } else b[0] = 0;
+    ui_set_text(ciRemain, b);
+    if (lv_bar_get_value(ciBar) != st.percent) lv_bar_set_value(ciBar, st.percent, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(ciBar, j == ST_PAUSE ? C_YELLOW : C_RUN, LV_PART_INDICATOR);
+  }
+  ui_fmt_when(s, b, sizeof(b));
+  ui_set_text(ciWhen, b);
+  show(ciWhen, b[0] != 0);
+
+  const lv_image_dsc_t* a = icon_art(resin ? ART_UV : ART_NOZZLE, PX(22), C_DIM);
+  if (lv_image_get_src(ciIco[0]) != a) lv_image_set_src(ciIco[0], a);
+  a = icon_art(ART_BED, PX(22), C_DIM);
+  if (lv_image_get_src(ciIco[1]) != a) lv_image_set_src(ciIco[1], a);
+  ui_fmt_temp(on ? (resin ? st.uvLed : st.nozzle) : NAN, b, sizeof(b));
+  ui_set_text(ciVal[0], b);
+  ui_fmt_temp(on ? (resin ? st.vat : st.bed) : NAN, b, sizeof(b));
+  ui_set_text(ciVal[1], b);
+  uint32_t color = 0;
+  bool ok = false;
+  if (resin) {
+    if (job && st.layer >= 0 && st.totalLayers > 0) snprintf(b, sizeof(b), "Layer %d/%d", st.layer, st.totalLayers);
+    else b[0] = 0;
+  } else {
+    ui_tray_text(st, b, sizeof(b), color, ok);
+    if (!on || !ok) { ok = false; b[0] = 0; }
+  }
+  ui_set_text(ciVal[2], b);
+  show(ciDot, ok);
+  if (ok) lv_obj_set_style_bg_color(ciDot, lv_color_hex(color), 0);
 }
 
 static void camSetFull(bool full) {
@@ -54,17 +168,29 @@ static void camSetFull(bool full) {
   lv_label_set_text(lv_obj_get_child(camFullBtn, 0), full ? ICO_FULL_EXIT : ICO_FULLSCREEN);
   camera_resize(w, h);
   camFit();
+  show(ciBox, full);
+  camInfoUpdate();
 }
 static void camToggleCb(lv_event_t*) { camSetFull(!camFull); }
 
 static void camPoll(lv_timer_t*) {
   if (saver_active() || !board_backlight_on()) { camClose(); return; }   // nobody is watching
-  uint16_t* px;
+  uint16_t *px, *drop;
+  bool keep;
   int w, h;
   char msg[64];
-  CamState st = camera_poll(px, w, h, msg, sizeof(msg));
+  CamState st = camera_poll(px, keep, drop, w, h, msg, sizeof(msg));
+  if (drop) {
+    if (camImg && camDsc.data == (const uint8_t*)drop) {
+      lv_obj_delete(camImg);
+      camImg = nullptr;
+      memset(&camDsc, 0, sizeof(camDsc));
+    }
+    camera_dropped();
+  }
   if (px) {
-    void* old = (void*)camDsc.data;
+    void* old = camKeep ? nullptr : (void*)camDsc.data;
+    camKeep = keep;
     camDsc.header.magic = LV_IMAGE_HEADER_MAGIC;
     camDsc.header.cf = LV_COLOR_FORMAT_RGB565;
     camDsc.header.w = w;
@@ -142,6 +268,7 @@ static void camOpen(lv_event_t*) {
   lv_obj_add_flag(camTag, LV_OBJ_FLAG_HIDDEN);
   camButton(ICO_CLOSE, LV_ALIGN_TOP_RIGHT, PX(-6), PX(6), [](lv_event_t*) { camClose(); });
   camFullBtn = camButton(ICO_FULLSCREEN, LV_ALIGN_BOTTOM_RIGHT, PX(-6), PX(-6), camToggleCb);
+  camInfoBuild();
   camera_start(detSlot, TILE_W, TILE_H);
   camTimer = lv_timer_create(camPoll, 40, nullptr);
 }
@@ -529,6 +656,7 @@ void detail_update(uint8_t s) {
   bool job = jobActive(j);
   char b[160];
 
+  camInfoUpdate();
   ui_set_title(g_snapCfg[s].name, true);
   detail_update_thumb(s);
   if (on) lv_obj_remove_flag(camBtn, LV_OBJ_FLAG_HIDDEN);   // camera only when connected
@@ -554,11 +682,11 @@ void detail_update(uint8_t s) {
     time_t fin = now + (time_t)st.remainingMin * 60;
     struct tm t;
     localtime_r(&fin, &t);
-    strftime(b, sizeof(b), "Done at %H:%M", &t);
+    strftime(b, sizeof(b), (g_set.hour12 ? "Done at %I:%M %p" : "Done at %H:%M"), &t);
   } else if (j == ST_FINISH && st.finishedAt) {
     struct tm t;
     localtime_r(&st.finishedAt, &t);
-    strftime(b, sizeof(b), "Finished at %H:%M", &t);
+    strftime(b, sizeof(b), (g_set.hour12 ? "Finished at %I:%M %p" : "Finished at %H:%M"), &t);
   }
   ui_set_text(dFinish, b);
 

@@ -24,6 +24,7 @@ bool board_is_7b();
 void board_init();               // expander, panel, touch, LVGL display + input
 void board_backlight(bool on);   // only on / off: the backlight of this board cannot be dimmed
 bool board_backlight_on();
+void board_set_dim(int percent);  // brightness of the picture in software, 100 = unchanged (UI task)
 void board_sd_select(bool on);   // SD card chip select (IO expander)
 void board_resync();             // call after flash writes: re-aligns the picture
 void board_set_pclk(uint32_t hz);   // panel pixel clock, takes effect at the next frame

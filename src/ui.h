@@ -89,6 +89,7 @@ const char* ui_state_text(uint8_t slot);
 const char* ui_wifi_icon(uint8_t slot);                    // signal bars / not connected
 lv_color_t ui_wifi_color(uint8_t slot);
 void ui_fmt_duration(int minutes, char* out, size_t n);   // "2h 18m"
+void ui_fmt_when(uint8_t slot, char* out, size_t n);       // "Done at 14:05" / "Today 14:05"
 void ui_fmt_temp(float t, char* out, size_t n);           // "220°C" / "—"
 void ui_tray_text(const PrinterState& s, char* out, size_t n, uint32_t& color, bool& ok);
 bool ui_active_tray(const PrinterState& s, int& ams, int& slot);
