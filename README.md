@@ -238,6 +238,14 @@ The full list is at the top of `src/serial_cmd.cpp`. Pictures are stretched to 8
 
 Every push to `main` builds the firmware on GitHub and updates the web installer. For a new version: raise `FW_VERSION` in `src/config.h`, commit, push, then create a tag like `v0.3.1` (push it, or create it with **Draft a new release** on GitHub). The tag creates a GitHub release with `firmware.factory.bin` (complete image, 16 MB flash), `firmware-8mb.factory.bin` (complete image, 8 MB flash) and `firmware.bin` (update only). One-time setup: repository **Settings → Pages → Source: GitHub Actions**.
 
+## Contributors
+
+Thank you to everyone who sent code:
+
+- **[@rajenki](https://github.com/rajenki)**: 12-hour clock, observed print times in the history, Bambu Lab X2D / H2C models (#5–#9, v0.7.0)
+- **[@alex-popov-tech](https://github.com/alex-popov-tech)**: full screen, stable picture and sharper text on the 7B, filament of the Snapmaker U1, light control for Klipper (#3, #4, v0.6.0)
+- **[@dsmitty166](https://github.com/dsmitty166)**: live camera view (#2, v0.6.0)
+
 ## License
 
 Open Deck is free for **noncommercial use** under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): personal use, hobby projects, research, schools and nonprofit organizations. You may build it, change it and share it, as long as it is not for commercial purposes and the license notice is kept. Selling it, or using it in a commercial product or service, needs separate permission from the author.
