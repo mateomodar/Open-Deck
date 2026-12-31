@@ -18,6 +18,7 @@
 #include "board.h"
 #include "http_util.h"
 #include "rtsp.h"
+#include <new>
 #include "h264i.h"
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
@@ -29,7 +30,8 @@
 #define JPG_MAX      (2 * 1024 * 1024)
 #define PSRAM_SPARE  (256 * 1024)   // stays free for the printer connections and previews
 #define VIDEO_SPARE  (96 * 1024)    // the same for video in full screen (previews wait, see camera_full)
-#define VIDEO_IN     (320 * 1024)   // received key frames: one being decoded, one arriving (seen: up to 150 KB)
+// Separate decoding, pending and incoming frames. Keep only the newest pending IDR.
+#define VIDEO_SLOT   (240 * 1024)
 #define IDLE_MS      10000    // no data for this long: connection lost
 #define SNAP_MS      700      // snapshot cameras: one picture every ... ms
 #define RETRY_MS     2000     // connection lost: next attempt
@@ -39,19 +41,22 @@
 //  Shared with the UI (LOCK / UNLOCK)
 // ---------------------------------------------------------------------
 static volatile uint32_t camGen = 0;   // changes when a view is opened or closed: the task gives up the old one
+static bool       camWorking = false;  // includes cleanup after camera_stop
 static int        camSlot = -1;        // -1: no view open
 static int        camMaxW, camMaxH;
 static CamState   camState = CAM_LOADING;
 static char       camMsg[64];
 static uint16_t*  camPx = nullptr;     // newest picture (RGB565), not yet taken by the UI
 static int        camW, camH;
-static uint16_t*  camDrop = nullptr;   // picture of ours the UI must not use any more
+static uint16_t*  camDrop = nullptr;   // retiring video buffer offered to the UI
+static bool       camRetained;
 static bool       camKeep;             // camPx stays ours (video): the UI must not free it
 static TaskHandle_t camTaskH = nullptr;
 
 // ---------------------------------------------------------------------
 //  The view the task is working on (only used by the task)
 // ---------------------------------------------------------------------
+struct Picture { uint16_t* px; size_t capacity; };
 struct CamUrl { char host[64]; uint16_t port; char path[128]; };
 static struct {
   uint32_t      gen;
@@ -61,6 +66,10 @@ static struct {
   char          msg[64];        // why it does not work
   uint8_t*      jpg;            // the picture being received
   size_t        cap;
+  // Keep both display buffers until the view ends, even across reconnects.
+  Picture       pictures[2];
+  uint8_t       back;
+  bool          retryStartup;
   uint32_t      frames;         // pictures shown so far
   uint8_t       bad;            // pictures in a row that could not be decoded
   int           halfFor;        // memory was too short for pictures of this width: half the size
@@ -216,7 +225,7 @@ static bool nextSize(int& maxW, int& maxH) {
     maxH = camMaxH;
     UNLOCK();
     if (!waiting) return alive();
-    if (!pauseMs(10)) return false;
+    if (!pauseMs(5)) return false;
   }
 }
 
@@ -317,8 +326,9 @@ static void bambuJpeg() {
 struct Video {
   RtspH264      rtsp;
   TaskHandle_t  decoder;              // told when there is something new
-  // LOCK: key frames in one buffer. At most one is being decoded and one is arriving or waiting.
-  uint8_t*      in;
+  // The receiver, pending keyframe and decoder each use a separate slot.
+  uint8_t*      in[3];
+  size_t        incoming;
   size_t        workAt, workLen, nextAt, nextLen;   // length 0: none
   uint8_t       sps[128], pps[128];
   uint16_t      spsLen, ppsLen;
@@ -329,42 +339,47 @@ static Video* vid;
 static void videoTask(void*) {
   Video& v = *vid;
   v.rtsp.alive = [] { return alive() && !vid->stop; };
-  v.rtsp.take = [](size_t& cap) -> uint8_t* {   // the bigger gap beside the one being decoded
+  v.rtsp.take = [](size_t& cap) -> uint8_t* {
     LOCK();
-    const size_t end = vid->workLen ? (vid->workAt + vid->workLen + 3) & ~3 : 0;
-    const size_t before = vid->workLen ? vid->workAt : 0, after = end < VIDEO_IN ? VIDEO_IN - end : 0;
-    uint8_t* p = vid->nextLen ? nullptr : before > after ? vid->in : vid->in + end;
+    size_t at = 0;
+    while ((vid->workLen && at == vid->workAt) || (vid->nextLen && at == vid->nextAt))
+      ++at;
+    vid->incoming = at;
     UNLOCK();
-    cap = max(before, after);
-    return p;
+    cap = VIDEO_SLOT;
+    return vid->in[at];
   };
   if (v.rtsp.open(job.pc.ip, 322, "/streaming/live/1", "bblp", job.pc.code)) {
     v.connected = true;
+    // Drain incoming bursts ahead of background MQTT work. The socket wait
+    // blocks when idle. Yield periodically even on continuous backlog.
+    vTaskPrioritySet(nullptr, 3);
     while (v.rtsp.nextKeyFrame()) {
       LOCK();
       v.nextLen = v.rtsp.auLen;
-      v.nextAt = v.rtsp.release() - v.in;
+      v.nextAt = v.incoming;
+      v.rtsp.release();
       memcpy(v.sps, v.rtsp.sps, v.spsLen = v.rtsp.spsLen);
       memcpy(v.pps, v.rtsp.pps, v.ppsLen = v.rtsp.ppsLen);
       UNLOCK();
       xTaskNotifyGive(v.decoder);
     }
+    vTaskPrioritySet(nullptr, 2);
   }
   v.rtsp.close();
   v.rtsp.release();
   TaskHandle_t d = v.decoder;
   v.ended = true;   // v may be gone from here on
   xTaskNotifyGive(d);
-  vTaskDeleteWithCaps(nullptr);
+  vTaskSuspend(nullptr);
 }
 
-struct VideoOut { Dec d; bool full; int lum[257]; };   // lum: brightness factor for a sum of n pixels
+struct VideoOut { Dec d; bool full; };
 
 // one macroblock: fill the output pixels that lie in it
-static bool videoOut(void* ctx, int mx, int my, const uint8_t* Y, const uint8_t* U, const uint8_t* V) {
+static bool IRAM_ATTR __attribute__((optimize("O3"))) videoOut(void* ctx, int mx, int my, const uint8_t* Y, const uint8_t* U, const uint8_t* V) {
   VideoOut& o = *(VideoOut*)ctx;
   Dec& d = o.d;
-  const int* lum = o.lum;
   if (!mx) {
     if (!alive()) return false;
     if (millis() - d.rested > 200) {   // see jpgOut
@@ -379,20 +394,22 @@ static bool videoOut(void* ctx, int mx, int my, const uint8_t* Y, const uint8_t*
     if (sy >= 16) break;
     const int y1 = min(sy + d.boxH, 16), cy = ((sy + y1 - 1) >> 2) * H264_STRIDE;
     uint16_t* out = d.px + (size_t)oy * d.outW;
+    const int y = (sy + y1 - 1) / 2;
+    const int dy = y + 1 < y1 ? H264_STRIDE : 0;
+    const uint8_t* row = Y + y * H264_STRIDE;
     for (int ox = x0; ox < d.outW; ox++) {
-      const int sx = d.xmap[ox] - left;
-      if (sx >= 16) break;
-      const int x1 = min(sx + d.boxW, 16), cx = (sx + x1 - 1) >> 2;
-      int s = 0;
-      for (int y = sy; y < y1; y++)
-        for (int x = sx; x < x1; x++) s += Y[y * H264_STRIDE + x];
-      const int n = (y1 - sy) * (x1 - sx), u = U[cy + cx] - 128, v = V[cy + cx] - 128;
+      const unsigned col = d.xmap[ox] - left * 2;
+      if (col >= 32) break;
+      const int cx = col >> 2, dx = col & 1;
+      const uint8_t* p = row + (col >> 1);
+      const int s = (p[0] + p[dx] + p[dy] + p[dy + dx] + 2) >> 2;
+      const int u = U[cy + cx] - 128, v = V[cy + cx] - 128;
       int r, g, b;   // ITU-R BT.709, x 1024
       if (o.full) {
-        const int l = s * lum[n] >> 8;
+        const int l = s * 1024;
         r = l + 1613 * v; g = l - 192 * u - 479 * v; b = l + 1900 * u;
       } else {
-        const int l = (s - 16 * n) * lum[n] >> 8;
+        const int l = (s - 16) * 1192;
         r = l + 1836 * v; g = l - 218 * u - 546 * v; b = l + 2163 * u;
       }
       r = constrain(r >> 10, 0, 255);
@@ -404,12 +421,18 @@ static bool videoOut(void* ctx, int mx, int my, const uint8_t* Y, const uint8_t*
   return true;
 }
 
-// frees a picture the UI may still show: takes it away from the UI first
+// The UI may take ownership of the last displayed buffer across reconnects.
 static void dropPicture(uint16_t* p) {
   if (!p) return;
   LOCK();
+  if (camPx == p) {
+    // A completed frame is still queued. Hand it over like a JPEG.
+    camKeep = false;
+    UNLOCK();
+    return;
+  }
+  camRetained = false;
   camDrop = p;
-  if (camPx == p) camPx = nullptr;
   bool wait = alive();
   UNLOCK();
   while (wait && alive()) {   // view closed: the UI has already dropped it
@@ -420,71 +443,111 @@ static void dropPicture(uint16_t* p) {
   }
   LOCK();
   if (camDrop == p) camDrop = nullptr;
+  bool retained = camRetained;
   UNLOCK();
-  free(p);
+  if (!retained) free(p);
 }
 
 // Two pictures take turns: the UI shows one while the next is decoded into the other. They
 // change over only when the new one is complete, so half a picture is never on screen.
-struct Picture { uint16_t* px; int w, h; };
 
-// Gives p the size for a view of maxW x maxH. Both pictures must fit into the memory; if they
-// do not, both are smaller (3/4 or half) and the UI enlarges them. other: the one on screen.
-static bool videoPicture(Picture& p, const Picture& other, Dec& d, int maxW, int maxH) {
-  static const uint8_t PERCENT[] = { 100, 75, 50, 33 };
-  for (uint8_t pc : PERCENT) {
-    fitSize(d, maxW * pc / 100, maxH * pc / 100);
-    const size_t need = (size_t)d.outW * d.outH * 2;
-    if (p.px && p.w == d.outW && p.h == d.outH) break;    // keeps its size: no jumping between sizes
-    // what the two take now is free for the new ones
-    const size_t have = (p.px ? (size_t)p.w * p.h * 2 : 0) + (other.px ? (size_t)other.w * other.h * 2 : 0);
-    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) + have < 2 * need + VIDEO_SPARE) continue;
-    if (p.px) { free(p.px); p.px = nullptr; }
-    p.px = (uint16_t*)heap_caps_malloc(need, MALLOC_CAP_SPIRAM);
-    p.w = d.outW;
-    p.h = d.outH;
-    if (p.px) break;
+// Reserve the largest blocks before the three smaller input slots and TLS.
+// Both frames share the same capacity even when the heap is fragmented.
+static bool reserveVideo(Picture* pic) {
+  if (pic[0].px && pic[1].px) return true;
+  const size_t available = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  for (unsigned percent : {100u, 90u, 75u, 50u, 40u}) {
+    const size_t bytes = size_t(SCREEN_W * percent / 100) * (SCREEN_H * percent / 100) * 2;
+    if (available < 2 * bytes + 3 * VIDEO_SLOT + VIDEO_SPARE) continue;
+    for (int i = 0; i < 2; ++i) {
+      if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < bytes) break;
+      pic[i].px = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+      if (!pic[i].px) break;
+      pic[i].capacity = bytes;
+    }
+    if (pic[1].px) {
+      return true;
+    }
+    free(pic[0].px);
+    pic[0] = {};
   }
+  return false;
+}
+
+static bool videoPicture(Picture& p, Dec& d, int maxW, int maxH) {
+  for (unsigned percent : {100u, 90u, 75u, 50u, 40u}) {
+    fitSize(d, maxW * percent / 100, maxH * percent / 100);
+    if (size_t(d.outW) * d.outH * 2 <= p.capacity) break;
+  }
+  if (d.outW > 480) d.outW &= ~3;
+  if (size_t(d.outW) * d.outH * 2 > p.capacity) return false;
   d.px = p.px;
-  if (d.px) scaleSetup(d);
+  if (d.px) {
+    scaleSetup(d);
+    // Pack source macroblock, center and neighbor flag once per column.
+    for (int i = 0; i < d.outW; ++i) {
+      const int start = d.xmap[i] & 15;
+      const int end = min(start + d.boxW, 16);
+      const int x = (start + end - 1) / 2;
+      d.xmap[i] = (d.xmap[i] & ~15) * 2 + (x << 1) + (x + 1 < end);
+    }
+  }
   return d.px != nullptr;
 }
 
 static void decodeVideo() {
-  vid = new Video();
-  H264Key* dec = new H264Key();
+  vid = new (std::nothrow) Video();
+  H264Key* dec = new (std::nothrow) H264Key();
+  if (!vid || !dec) {
+    delete dec;
+    delete vid;
+    vid = nullptr;
+    setMsg("Out of memory");
+    return;
+  }
   uint16_t* xmap = (uint16_t*)heap_caps_malloc(SCREEN_W * sizeof(uint16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!xmap) xmap = (uint16_t*)heap_caps_malloc(SCREEN_W * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
   Video& v = *vid;
   v.decoder = xTaskGetCurrentTaskHandle();
-  Picture pic[2] = {};
-  uint8_t back = 0;                // the one that is not on screen
-  v.in = (uint8_t*)heap_caps_malloc(VIDEO_IN, MALLOC_CAP_SPIRAM);
+  Picture* pic = job.pictures;
+  uint8_t& back = job.back;                // the one that is not on screen
+  bool reserved = reserveVideo(pic);
+  if (reserved) {
+    for (auto& slot : v.in) slot = (uint8_t*)heap_caps_malloc(VIDEO_SLOT, MALLOC_CAP_SPIRAM);
+  }
   setMsg("Out of memory");
-  if (xmap && v.in && xTaskCreatePinnedToCoreWithCaps(videoTask, "camrx", 10240, nullptr, 2, nullptr, 0, MALLOC_CAP_SPIRAM) == pdPASS) {
+  TaskHandle_t receiver = nullptr;
+  if (reserved && xmap && v.in[0] && v.in[1] && v.in[2] && xTaskCreatePinnedToCoreWithCaps(videoTask, "camrx", 10240, nullptr, 2, &receiver, 0, MALLOC_CAP_SPIRAM) == pdPASS) {
     setMsg("No picture from the camera");
     for (;;) {
-      if (!v.nextLen && !v.ended && alive()) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
-      if (v.ended || !alive()) break;
-      if (!v.nextLen) continue;
+      LOCK();
+      const bool ready = v.nextLen != 0;
+      const bool ended = v.ended;
+      UNLOCK();
+      if (!alive() || (ended && !ready)) break;
+      if (!ready) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500)); continue; }
       int maxW, maxH;
       if (!nextSize(maxW, maxH)) break;   // the UI shows pic[back ^ 1] now
       LOCK();
       v.workAt = v.nextAt;
       v.workLen = v.nextLen;
       v.nextLen = 0;
-      bool ok = dec->setup(v.sps, v.spsLen, v.pps, v.ppsLen);
+      uint8_t sps[sizeof(v.sps)], pps[sizeof(v.pps)];
+      const auto ns = v.spsLen, np = v.ppsLen;
+      memcpy(sps, v.sps, ns);
+      memcpy(pps, v.pps, np);
       UNLOCK();
+      bool ok = dec->setup(sps, ns, pps, np);
       if (!ok) { setMsg(dec->err); break; }
       VideoOut o = {};
       o.d.srcW = dec->width;
       o.d.srcH = dec->height;
       o.d.xmap = xmap;
       o.full = dec->fullRange;
-      for (int n = 1; n <= 256; n++) o.lum[n] = (o.full ? 1024 : 1192) * 256 / n;
       const uint32_t t0 = o.d.rested = millis();
-      if (!videoPicture(pic[back], pic[back ^ 1], o.d, maxW, maxH)) { setMsg("Out of memory"); break; }
+      if (!videoPicture(pic[back], o.d, maxW, maxH)) { setMsg("Out of memory"); break; }
       const size_t len = v.workLen;
-      ok = dec->decode(v.in + v.workAt, len, videoOut, &o);
+      ok = dec->decode(v.in[v.workAt], len, videoOut, &o);
       LOCK();
       v.workLen = 0;
       UNLOCK();
@@ -498,14 +561,15 @@ static void decodeVideo() {
       back ^= 1;
     }
     if (v.ended && !v.connected) setMsg(v.rtsp.err);
+    job.retryStartup = v.ended && !job.frames && v.rtsp.retryable;
     if (alive()) Serial.printf("[%s] camera video ended: %s %s, %lu incomplete\n", job.pc.name, v.rtsp.why, v.rtsp.err, (unsigned long)v.rtsp.gaps);
     v.stop = true;
     while (!v.ended) vTaskDelay(pdMS_TO_TICKS(10));
-    vTaskDelay(pdMS_TO_TICKS(10));   // its last lines
+    // Reap the suspended worker here. Self-deletion spawns a tiny IDF cleanup task.
+    while (eTaskGetState(receiver) != eSuspended) vTaskDelay(1);
+    vTaskDeleteWithCaps(receiver);
   }
-  dropPicture(pic[0].px);
-  dropPicture(pic[1].px);
-  free(v.in);
+  for (auto slot : v.in) free(slot);
   free(xmap);
   delete dec;
   delete vid;
@@ -520,13 +584,18 @@ static void bambuVideo() {
   auto run = [](void*) {
     decodeVideo();
     done = true;
-    vTaskDeleteWithCaps(nullptr);
+    vTaskSuspend(nullptr);
   };
-  if (xTaskCreatePinnedToCoreWithCaps(run, "camdec", 8192, nullptr, 1, nullptr, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
+  TaskHandle_t decoder = nullptr;
+  const uint32_t caps = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) > 36000 &&
+      heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= 10240
+      ? MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT : MALLOC_CAP_SPIRAM;
+  if (xTaskCreatePinnedToCoreWithCaps(run, "camdec", 8192, nullptr, 1, &decoder, 1, caps) != pdPASS) {
     setMsg("Out of memory");
     return;
   }
-  while (!done) vTaskDelay(pdMS_TO_TICKS(20));
+  while (!done || eTaskGetState(decoder) != eSuspended) vTaskDelay(pdMS_TO_TICKS(20));
+  vTaskDeleteWithCaps(decoder);
 }
 
 static void bambuCamera() {
@@ -736,6 +805,7 @@ static void runView() {
   int fails = 0;
   while (alive()) {
     uint32_t before = job.frames;
+    job.retryStartup = false;
     job.bad = 0;
     if (g_demo) setMsg("Not available in test mode");
     else if (WiFi.status() != WL_CONNECTED) setMsg("No WiFi connection");
@@ -744,11 +814,16 @@ static void runView() {
     if (!alive()) break;
     // It never worked: say why. It worked before: connect again a few times.
     fails = job.frames > before ? 0 : fails + 1;
+    if (!job.frames && job.retryStartup && fails < 3) {
+      pauseMs(600 * fails);
+      continue;
+    }
     if (!job.frames) { report(CAM_FAILED); break; }
     if (fails >= MAX_RETRIES) { setMsg("Camera connection lost"); report(CAM_FAILED); break; }
     report(CAM_LOST);
-    pauseMs(RETRY_MS);
+    pauseMs(job.pictures[0].px && job.frames > before ? 200 : RETRY_MS);
   }
+  for (auto& pic : job.pictures) dropPicture(pic.px);
   Serial.printf("[%s] camera closed after %lu pictures%s%s\n", job.pc.name, (unsigned long)job.frames, alive() ? ": " : "",
                 alive() ? job.msg : "");
   free(job.jpg);
@@ -764,7 +839,8 @@ static void camTask(void*) {
     int slot = camSlot;
     memset(&job, 0, sizeof(job));
     job.gen = camGen;
-    if (slot >= 0) {
+    if (slot >= 0 && job.gen != done) {
+      camWorking = true;
       job.slot = slot;
       job.pc = g_slots[slot].cfg;
       job.brand = g_slots[slot].brand;
@@ -774,6 +850,9 @@ static void camTask(void*) {
     if (slot < 0 || job.gen == done) continue;
     done = job.gen;
     runView();
+    LOCK();
+    camWorking = false;
+    UNLOCK();
   }
 }
 
@@ -836,10 +915,18 @@ CamState camera_poll(uint16_t*& px, bool& keep, uint16_t*& drop, int& w, int& h,
   return st;
 }
 
+bool camera_busy() {
+  LOCK();
+  bool busy = camSlot >= 0 || camWorking;
+  UNLOCK();
+  return busy;
+}
+
 bool camera_full() { return camSlot >= 0 && camMaxW > SCREEN_W / 2; }
 
-void camera_dropped() {
+void camera_dropped(bool retained) {
   LOCK();
+  camRetained = retained;
   camDrop = nullptr;
   UNLOCK();
 }

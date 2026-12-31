@@ -260,9 +260,10 @@ void     camera_start(uint8_t slot, int maxW, int maxH);   // pictures fit into 
 void     camera_resize(int maxW, int maxH);                // from the next picture on
 void     camera_stop();
 // px: new picture (RGB565) or null; keep: it still belongs to the camera, else to the caller now
-// drop: this picture must not be used any more, confirm with camera_dropped(); msg: why it failed
+// drop: decoder is releasing this buffer. Reply with camera_dropped(true) to take ownership.
 CamState camera_poll(uint16_t*& px, bool& keep, uint16_t*& drop, int& w, int& h, char* msg, size_t n);
-void     camera_dropped();
+void     camera_dropped(bool retained);
+bool     camera_busy();                                    // view open or worker still releasing buffers
 bool     camera_full();                                    // open in full screen: takes a lot of memory
 
 // ---- history.cpp ----

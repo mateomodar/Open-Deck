@@ -388,6 +388,8 @@ static void tryConnect(uint8_t i, const PrinterConfig& pc) {
   UNLOCK();
 
   c.tls = new WiFiClientSecure();
+  // This task also pumps the other printers. Bound a stalled TLS handshake.
+  c.tls->setHandshakeTimeout(5);
   c.tls->setInsecure();   // printers use a self-signed certificate
   if (!c.tls->connect(ip, 8883, 5000)) {
     Serial.printf("[%s] TLS connect failed\n", pc.name);

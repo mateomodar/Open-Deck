@@ -229,6 +229,7 @@ static void resetParticle(Particle& p, bool anyY) {
 static lv_obj_t *root = nullptr, *hh, *mm, *ss, *date, *dots[2], *pillRow;
 static lv_timer_t* animTimer = nullptr;
 static bool        active = false;
+static bool        imagesPending = false;
 static bool        preview = false;   // opened from the settings: stays until touched
 static bool        screenOff = false; // shown as "screen off" (backlight off, no clock)
 static lv_obj_t*   offCatch = nullptr;
@@ -456,6 +457,21 @@ void saver_preview() {
   preview = true;
 }
 
+// The clock can appear immediately. Let camPoll close the view and the worker
+// release its buffers before allocating the background and particle images.
+static void loadImages() {
+  if (!imagesPending || camera_busy()) return;
+  imagesPending = false;
+  photoLoad();                              // own background, if one is chosen
+  makeSprites(sprBig, 0, 34, 211, 238);     // cyan
+  makeSprites(sprBig, 1, 16, 185, 129);     // emerald
+  makeSprites(sprSmall, 0, 34, 211, 238);
+  makeSprites(sprSmall, 1, 16, 185, 129);
+  for (auto& p : parts) p.sub = -1;         // pick up the new images
+  if (!animTimer) animTimer = lv_timer_create(animate, 40, nullptr);
+  else lv_timer_resume(animTimer);
+}
+
 void saver_show() {
   if (active) return;
   active = true;
@@ -474,20 +490,15 @@ void saver_show() {
   updateClock();
   updatePills(true);
   layoutClock();
-  photoLoad();                              // own background, if one is chosen
-  makeSprites(sprBig, 0, 34, 211, 238);     // cyan
-  makeSprites(sprBig, 1, 16, 185, 129);     // emerald
-  makeSprites(sprSmall, 0, 34, 211, 238);
-  makeSprites(sprSmall, 1, 16, 185, 129);
-  for (auto& p : parts) p.sub = -1;         // pick up the new images
   lv_obj_remove_flag(root, LV_OBJ_FLAG_HIDDEN);
-  if (!animTimer) animTimer = lv_timer_create(animate, 40, nullptr);
-  else lv_timer_resume(animTimer);
+  imagesPending = true;
+  loadImages();
 }
 
 void saver_hide() {
   if (!active) return;
   active = false;
+  imagesPending = false;
   preview = false;
   if (screenOff) {
     screenOff = false;
@@ -510,6 +521,7 @@ void saver_hide() {
 // called from ui_tick (every 200 ms)
 void saver_update() {
   if (!active || screenOff) return;
+  loadImages();
   updateClock();
   if (millis() - lastPills > 2000) { lastPills = millis(); updatePills(false); }
 }

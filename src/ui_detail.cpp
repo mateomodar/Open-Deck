@@ -25,6 +25,7 @@ static lv_obj_t *ciBox = nullptr, *ciName, *ciState, *ciPct, *ciRemain, *ciBar, 
 static lv_timer_t* camTimer = nullptr;
 static lv_image_dsc_t camDsc;
 static CamState camShown;
+static uint32_t lastPicture, lastAge, infoAt;
 static bool camFull = false;
 static bool camKeep = false;   // the picture belongs to the camera (video)
 
@@ -161,7 +162,10 @@ static void camInfoUpdate() {
 
 static void camSetFull(bool full) {
   camFull = full;
-  lv_obj_set_parent(camBox, full ? lv_layer_top() : camTile);
+  // Let LVGL's active-screen cover check skip the entire page behind the
+  // opaque camera, instead of drawing both the page and the top layer.
+  lv_obj_set_parent(camBox, full ? lv_screen_active() : camTile);
+  if (full) lv_obj_move_foreground(camBox);
   const int w = full ? SCREEN_W : TILE_W, h = full ? SCREEN_H : TILE_H;
   lv_obj_set_size(camBox, w, h);
   lv_obj_set_style_radius(camBox, full ? 0 : PX(12), 0);
@@ -181,15 +185,15 @@ static void camPoll(lv_timer_t*) {
   char msg[64];
   CamState st = camera_poll(px, keep, drop, w, h, msg, sizeof(msg));
   if (drop) {
-    if (camImg && camDsc.data == (const uint8_t*)drop) {
-      lv_obj_delete(camImg);
-      camImg = nullptr;
-      memset(&camDsc, 0, sizeof(camDsc));
-    }
-    camera_dropped();
+    // Keep the visible picture until its replacement arrives or the view closes.
+    bool retained = camKeep && camImg && camDsc.data == (const uint8_t*)drop;
+    if (retained) camKeep = false;
+    camera_dropped(retained);
   }
   if (px) {
     void* old = camKeep ? nullptr : (void*)camDsc.data;
+    const bool unchanged = camImg && camDsc.data == (const uint8_t*)px &&
+        camDsc.header.w == w && camDsc.header.h == h;
     camKeep = keep;
     camDsc.header.magic = LV_IMAGE_HEADER_MAGIC;
     camDsc.header.cf = LV_COLOR_FORMAT_RGB565;
@@ -200,14 +204,39 @@ static void camPoll(lv_timer_t*) {
     camDsc.data = (const uint8_t*)px;
     if (!camImg) {
       camImg = lv_image_create(camBox);
+      lv_image_set_antialias(camImg, true);
       lv_obj_center(camImg);
       lv_obj_move_background(camImg);
     }
-    lv_image_set_src(camImg, &camDsc);
-    camFit();
+    if (unchanged) lv_obj_invalidate(camImg);
+    else {
+      lv_image_set_src(camImg, &camDsc);
+      camFit();
+    }
     free(old);
   }
-  if (st == camShown) return;
+  if (px) {
+    lastPicture = millis();
+    if (camFull && lastPicture - infoAt > 500) { infoAt = lastPicture; camInfoUpdate(); }
+  }
+  const uint32_t age = (millis() - lastPicture) / 1000;
+  if (camImg && (st == CAM_LOST || st == CAM_FAILED || (st == CAM_LIVE && age >= 2))) {
+    if (st != camShown || age != lastAge) {
+      char tag[48];
+      const char* state = st == CAM_FAILED ? "Offline" : st == CAM_LOST ? "Reconnecting" : "Waiting";
+      snprintf(tag, sizeof(tag), "%s  %lus ago", state, (unsigned long)age);
+      ui_set_text(camTag, tag);
+      lv_obj_set_style_bg_color(camTag, lv_color_hex(0x505050), 0);
+      lv_obj_remove_flag(camTag, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_add_flag(camSpin, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_add_flag(camMsgLbl, LV_OBJ_FLAG_HIDDEN);
+    }
+    camShown = st;
+    lastAge = age;
+    return;
+  }
+  if (st == camShown && !lastAge) return;
+  lastAge = 0;
   camShown = st;
   if (st == CAM_LIVE || st == CAM_LOST) {
     lv_label_set_text(camTag, st == CAM_LIVE ? "LIVE" : "Reconnecting...");
@@ -239,6 +268,7 @@ static void camOpen(lv_event_t*) {
   if (detSlot < 0 || camBox) return;
   camFull = false;
   camShown = CAM_LOADING;
+  lastAge = lastPicture = 0;
   camBox = ui_box(camTile, 0, 0, TILE_W, TILE_H);
   lv_obj_add_flag(camBox, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(camBox, camToggleCb, LV_EVENT_CLICKED, nullptr);
@@ -270,7 +300,7 @@ static void camOpen(lv_event_t*) {
   camFullBtn = camButton(ICO_FULLSCREEN, LV_ALIGN_BOTTOM_RIGHT, PX(-6), PX(-6), camToggleCb);
   camInfoBuild();
   camera_start(detSlot, TILE_W, TILE_H);
-  camTimer = lv_timer_create(camPoll, 40, nullptr);
+  camTimer = lv_timer_create(camPoll, 12, nullptr);
 }
 
 static lv_obj_t *dImg, *dPh, *dJob, *dPct, *dLayer, *dRemain, *dBar, *dFinish;
@@ -656,7 +686,15 @@ void detail_update(uint8_t s) {
   bool job = jobActive(j);
   char b[160];
 
-  camInfoUpdate();
+  // The full-screen layer covers the detail page. Don't invalidate the
+  // hidden widgets five times a second while video is playing.
+  if (camBox && camFull) {
+    if (millis() - infoAt >= 1800) {
+      infoAt = millis();
+      camInfoUpdate();
+    }
+    return;
+  }
   ui_set_title(g_snapCfg[s].name, true);
   detail_update_thumb(s);
   if (on) lv_obj_remove_flag(camBtn, LV_OBJ_FLAG_HIDDEN);   // camera only when connected
