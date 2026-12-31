@@ -4,7 +4,7 @@
 #include <mbedtls/md5.h>
 
 #define RBUF     4096
-#define IDLE_MS  10000
+#define IDLE_MS  5000
 
 static void md5hex(const char* s, char out[33]) {
   unsigned char d[16];
@@ -29,14 +29,21 @@ bool RtspH264::fill() {
   uint32_t t0 = millis();
   for (;;) {
     if (!ok()) return false;
-    int av = c.available();
-    if (av > 0) {
-      int r = c.read(rb, min(av, RBUF));
-      if (r > 0) { rp = 0; rl = r; return true; }
-    } else {
-      if (!c.connected()) { why = "closed by the printer"; return false; }
-      if (millis() - t0 > IDLE_MS) { why = "no data"; return false; }
-      vTaskDelay(pdMS_TO_TICKS(3));
+    if (playing && millis() - lastRest > 40) {
+      vTaskDelay(1);
+      lastRest = millis();
+    }
+    int r = c.receive(rb, RBUF);
+    if (r > 0) { rp = 0; rl = r; return true; }
+    else {
+      if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) {
+        why = "TLS ended";
+        return false;
+      }
+      if (millis() - t0 > (playing && auTs ? 3000U : IDLE_MS)) { retryable = true; why = "no data"; return false; }
+      if (r == MBEDTLS_ERR_SSL_WANT_READ) c.waitReadable();
+      else vTaskDelay(1);
+      lastRest = millis();
     }
   }
 }
@@ -192,6 +199,7 @@ bool RtspH264::open(const char* ip, uint16_t port, const char* path, const char*
   strlcpy(user_, user, sizeof(user_));
   strlcpy(pass_, pass, sizeof(pass_));
   snprintf(uri, sizeof(uri), "rtsps://%s:%u%s", ip, port, path);
+  retryable = false;
   rb = (uint8_t*)heap_caps_malloc(RBUF, MALLOC_CAP_SPIRAM);
   char* body = (char*)heap_caps_malloc(2048, MALLOC_CAP_SPIRAM);
   IPAddress a;
@@ -201,8 +209,10 @@ bool RtspH264::open(const char* ip, uint16_t port, const char* path, const char*
     c.setInsecure();   // self-signed printer certificate
     c.setHandshakeTimeout(8);
     err = "Switch on \"LAN Only Liveview\" on the printer";
+    retryable = true;
     if (c.connect(a, port, 5000)) {
       int st = ask("DESCRIBE", uri, "Accept: application/sdp\r\n", body, 2048);
+      retryable = st <= 0;
       err = st == 401 ? "Camera refuses the access code" : "Camera does not answer";
       if (st == 200) {
         sdp(body);
@@ -211,7 +221,8 @@ bool RtspH264::open(const char* ip, uint16_t port, const char* path, const char*
             ask("PLAY", hdrBase[0] ? hdrBase : uri, "Range: npt=0.000-\r\n", nullptr, 0) == 200) {
           good = true;
           err = "";
-          lastKeep = millis();
+          lastRest = lastKeep = millis();
+          playing = true;
         }
       }
     }
@@ -222,6 +233,7 @@ bool RtspH264::open(const char* ip, uint16_t port, const char* path, const char*
 }
 
 void RtspH264::close() {
+  playing = false;
   c.stop();
   free(rb);
   rb = nullptr;
