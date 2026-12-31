@@ -47,7 +47,8 @@ static CamState   camState = CAM_LOADING;
 static char       camMsg[64];
 static uint16_t*  camPx = nullptr;     // newest picture (RGB565), not yet taken by the UI
 static int        camW, camH;
-static uint16_t*  camDrop = nullptr;   // picture of ours the UI must not use any more
+static uint16_t*  camDrop = nullptr;   // retiring video buffer offered to the UI
+static bool       camRetained;
 static bool       camKeep;             // camPx stays ours (video): the UI must not free it
 static TaskHandle_t camTaskH = nullptr;
 
@@ -419,12 +420,18 @@ static bool IRAM_ATTR __attribute__((optimize("O3"))) videoOut(void* ctx, int mx
   return true;
 }
 
-// frees a picture the UI may still show: takes it away from the UI first
+// The UI may take ownership of the last displayed buffer across reconnects.
 static void dropPicture(uint16_t* p) {
   if (!p) return;
   LOCK();
+  if (camPx == p) {
+    // A completed frame is still queued. Hand it over like a JPEG.
+    camKeep = false;
+    UNLOCK();
+    return;
+  }
+  camRetained = false;
   camDrop = p;
-  if (camPx == p) camPx = nullptr;
   bool wait = alive();
   UNLOCK();
   while (wait && alive()) {   // view closed: the UI has already dropped it
@@ -435,8 +442,9 @@ static void dropPicture(uint16_t* p) {
   }
   LOCK();
   if (camDrop == p) camDrop = nullptr;
+  bool retained = camRetained;
   UNLOCK();
-  free(p);
+  if (!retained) free(p);
 }
 
 // Two pictures take turns: the UI shows one while the next is decoded into the other. They
@@ -904,8 +912,9 @@ CamState camera_poll(uint16_t*& px, bool& keep, uint16_t*& drop, int& w, int& h,
 
 bool camera_full() { return camSlot >= 0 && camMaxW > SCREEN_W / 2; }
 
-void camera_dropped() {
+void camera_dropped(bool retained) {
   LOCK();
+  camRetained = retained;
   camDrop = nullptr;
   UNLOCK();
 }
