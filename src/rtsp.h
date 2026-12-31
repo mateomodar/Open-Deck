@@ -28,6 +28,7 @@ class RtspH264 {
 
   const char* err = "";
   uint32_t gaps = 0;            // key frames lost because the printer left out packets
+  bool retryable = false;       // transient startup failure
   const char* why = "";         // what ended the connection
   uint8_t  sps[128], pps[128];
   uint16_t spsLen = 0, ppsLen = 0;
@@ -36,7 +37,23 @@ class RtspH264 {
   uint32_t auTs = 0;           // 90 kHz
 
  private:
-  WiFiClientSecure c;
+  class VideoClient : public WiFiClientSecure {
+   public:
+    void waitReadable() {
+      const int sock = sslclient->socket;
+      if (sock < 0 || sock >= FD_SETSIZE) { vTaskDelay(1); return; }
+      fd_set fds;
+      FD_ZERO(&fds);
+      FD_SET(sock, &fds);
+      timeval tv = { 0, 25000 };
+      select(sock + 1, &fds, nullptr, nullptr, &tv);
+    }
+    int receive(uint8_t* p, size_t n) {
+      return mbedtls_ssl_read(&sslclient->ssl_ctx, p, n);
+    }
+  } c;
+  uint32_t lastRest = 0;
+  bool playing = false;
   uint8_t* rb = nullptr;
   int      rp = 0, rl = 0;
   char     uri[128], ctrl[160], session[64], realm[64], nonce[96], user_[16], pass_[40];
