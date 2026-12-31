@@ -1,11 +1,11 @@
 #pragma GCC optimize("O3")
 #include "h264i.h"
-#include "h264_tables.h"
 #include <Arduino.h>
+#include "h264_tables.h"
 #include <esp_heap_caps.h>
 
 #define S H264_STRIDE
-static inline uint8_t clip8(int v) { return (unsigned)v > 255 ? (v < 0 ? 0 : 255) : v; }
+static inline uint8_t clip8(int v) { return min(255, max(0, v)); }
 
 // ---------------------------------------------------------------------
 //  Header bits
@@ -63,9 +63,8 @@ struct H264Mb {
 
 // tables, copied to fast memory
 struct Fast {
-  uint8_t lps[64 * 4];
-  uint8_t next[128][2];          // [state][0: mps, 1: lps]
-  uint8_t shift[32];
+  // LPS width, MPS successor, LPS successor and refill count.
+  uint32_t step[128][4];
 };
 
 // arithmetic decoder: small, so that a local copy stays in the registers
@@ -89,23 +88,24 @@ struct Cabac {
   }
   // s: context, state << 1 | most probable value
   inline __attribute__((always_inline)) int bin(uint8_t& s, const Fast& f) {
-    const uint32_t l = f.lps[(s >> 1) << 2 | (range >> 6 & 3)];
+    const uint32_t step = f.step[s][range >> 6 & 3];
+    const uint32_t l = step & 255;
     range -= l;
     const uint32_t scaled = range << 7;
     int b = s & 1;
     if (value < scaled) {
-      s = f.next[s][0];
+      s = step >> 8;
       if (range < 256) {
         range <<= 1;
         value <<= 1;
         if (++need == 0) { need = -8; value |= byte(); }
       }
     } else {
-      const int n = f.shift[l >> 3];
+      const int n = step >> 24;
       value = (value - scaled) << n;
       range = l << n;
       b ^= 1;
-      s = f.next[s][1];
+      s = step >> 16;
       need += n;
       if (need >= 0) { value |= byte() << need; need -= 8; }
     }
@@ -138,35 +138,36 @@ struct H264Key::Work : Cabac, Fast {
   uint8_t  scale8[6][64];
   uint8_t  zig8[64];
   // pixels of the current macroblock with the line above and the column to the left
-  uint8_t  y[S * 17 + 8], u[S * 9 + 8], v[S * 9 + 8];
+  alignas(4) uint8_t  y[S * 17 + 8], u[S * 9 + 8], v[S * 9 + 8];
   H264Mb   left, cur;
   int      qp, lastDelta;
 
-  inline int bin(int c) { return Cabac::bin(ctx[c], *this); }
+  __attribute__((noinline)) int bin(int c);
 
   void tables();
   void contexts();
   int  residual(int cat, int cbfInc, int first, int count, const uint8_t* scan, const uint8_t* scale, int qpDiv);
 };
 
-static const uint8_t ZIG4[16] = { 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15 };
-static const uint8_t BLKX[16] = { 0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3 };
-static const uint8_t BLKY[16] = { 0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3 };
-static const uint8_t QPC[22] = { 29, 30, 31, 32, 32, 33, 34, 34, 35, 35, 36, 36, 37, 37, 37, 38, 38, 38, 39, 39, 39, 39 };
+static DRAM_ATTR const uint8_t ZIG4[16] = { 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15 };
+static DRAM_ATTR const uint8_t BLKX[16] = { 0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3 };
+static DRAM_ATTR const uint8_t BLKY[16] = { 0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3 };
+static DRAM_ATTR const uint8_t QPC[22] = { 29, 30, 31, 32, 32, 33, 34, 34, 35, 35, 36, 36, 37, 37, 37, 38, 38, 38, 39, 39, 39, 39 };
+
+int IRAM_ATTR H264Key::Work::bin(int c) { return Cabac::bin(ctx[c], *this); }
 
 void H264Key::Work::tables() {
-  memcpy(lps, LPS_RANGE, sizeof(lps));
-  for (int s = 0; s < 64; s++)
-    for (int m = 0; m < 2; m++) {
-      next[s << 1 | m][0] = (s < 62 ? s + 1 : s) << 1 | m;
-      next[s << 1 | m][1] = LPS_NEXT[s] << 1 | (s ? m : m ^ 1);
+  for (unsigned i = 0; i < 128; ++i) {
+    const unsigned s = i >> 1, m = i & 1;
+    const unsigned hit = s < 62 ? i + 2 : i;
+    const unsigned miss = LPS_NEXT[s] * 2 + (s ? m : m ^ 1);
+    for (unsigned r = 0; r < 4; ++r) {
+      const unsigned l = LPS_RANGE[4 * s + r];
+      unsigned n = 0;
+      while (n < 6 && (l << n) < 256) ++n;
+      step[i][r] = l | (hit << 8) | (miss << 16) | (n << 24);
     }
-  for (int i = 0; i < 32; i++) {
-    int r = i << 3 | 7, n = 0;
-    while (r < 256) { r <<= 1; n++; }
-    shift[i] = n;
   }
-  shift[0] = 6;   // 6, 7: from 6 on 6 bits, 2 is only used by the terminating bin
   static const uint8_t V4[6][3] = { { 10, 16, 13 }, { 11, 18, 14 }, { 13, 20, 16 }, { 14, 23, 18 }, { 16, 25, 20 }, { 18, 29, 23 } };
   static const uint8_t V8[6][6] = { { 20, 18, 32, 19, 25, 24 }, { 22, 19, 35, 21, 28, 26 }, { 26, 23, 42, 24, 33, 31 },
                                     { 28, 25, 45, 26, 35, 33 }, { 32, 28, 51, 30, 40, 38 }, { 36, 32, 58, 34, 46, 43 } };
@@ -203,14 +204,14 @@ void H264Key::Work::contexts() {
 //  Coefficients
 // ---------------------------------------------------------------------
 // block kinds: 0 DC of 16x16, 1 AC of 16x16, 2 luma 4x4, 3 chroma DC, 4 chroma AC, 5 luma 8x8
-static const uint8_t  CBF_OFF[5] = { 0, 4, 8, 12, 16 };
-static const uint16_t SIG_OFF[6] = { 105, 120, 134, 149, 152, 402 };
-static const uint16_t LAST_OFF[6] = { 166, 181, 195, 210, 213, 417 };
-static const uint16_t ABS_OFF[6] = { 227, 237, 247, 257, 266, 426 };
+static DRAM_ATTR const uint8_t  CBF_OFF[5] = { 0, 4, 8, 12, 16 };
+static DRAM_ATTR const uint16_t SIG_OFF[6] = { 105, 120, 134, 149, 152, 402 };
+static DRAM_ATTR const uint16_t LAST_OFF[6] = { 166, 181, 195, 210, 213, 417 };
+static DRAM_ATTR const uint16_t ABS_OFF[6] = { 227, 237, 247, 257, 266, 426 };
 
 // Reads one block into coef (already scaled). Returns the number of coefficients (0: not coded).
 // cbfInc < 0: the "coded" flag is not sent. scale null: raw values (DC blocks).
-int H264Key::Work::residual(int cat, int cbfInc, int first, int count, const uint8_t* scan, const uint8_t* scale, int qpDiv) {
+int IRAM_ATTR H264Key::Work::residual(int cat, int cbfInc, int first, int count, const uint8_t* scan, const uint8_t* scale, int qpDiv) {
   if (cbfInc >= 0 && !bin(85 + CBF_OFF[cat] + cbfInc)) return 0;
   Cabac C = *this;
   const Fast& T = *this;
@@ -271,7 +272,7 @@ int H264Key::Work::residual(int cat, int cbfInc, int first, int count, const uin
 // ---------------------------------------------------------------------
 //  Inverse transforms: add coef to the prediction and clear it
 // ---------------------------------------------------------------------
-static void idct4(uint8_t* d, int16_t* c) {
+static void IRAM_ATTR idct4(uint8_t* d, int16_t* c) {
   int t[16];
   for (int i = 0; i < 4; i++) {
     const int16_t* r = c + i * 4;
@@ -288,8 +289,9 @@ static void idct4(uint8_t* d, int16_t* c) {
   memset(c, 0, 32);
 }
 
-static void addDc(uint8_t* d, int dc, int n) {
+static __attribute__((noinline)) void IRAM_ATTR addDc(uint8_t* d, int dc, int n) {
   dc = (dc + 32) >> 6;
+  if (!dc) return;
   for (int y = 0; y < n; y++, d += S)
     for (int x = 0; x < n; x++) d[x] = clip8(d[x] + dc);
 }
@@ -306,7 +308,7 @@ static inline void row8(const int* in, int* out, int step) {
   out[4 * step] = b6 - b1; out[5 * step] = b4 - b3; out[6 * step] = b2 - b5; out[7 * step] = b0 - b7;
 }
 
-static void idct8(uint8_t* d, int16_t* c) {
+static __attribute__((noinline)) void IRAM_ATTR idct8(uint8_t* d, int16_t* c) {
   int t[64];
   for (int y = 0; y < 8; y++) {
     int r[8];
@@ -331,20 +333,27 @@ static void idct8(uint8_t* d, int16_t* c) {
 // ---------------------------------------------------------------------
 // N x N block (4 or 8). e: the edge as one line, e[-N] .. e[-1] left (from the bottom up), e[0] corner,
 // e[1] .. e[2N] top and top right.
+// All predicted rows start on a four-byte boundary. Write aligned
+// groups of four identical luma or chroma samples at a time.
+static inline __attribute__((always_inline)) void fillRow(uint8_t* d, int v, int w) {
+  const uint32_t word = uint32_t(uint8_t(v)) * 0x01010101u;
+  for (int x = 0; x < w; x += 4) __builtin_memcpy(__builtin_assume_aligned(d + x, 4), &word, 4);
+}
+
 template <int N>
-static void predict(uint8_t* d, int mode, const uint8_t* e, bool left, bool top) {
+static void IRAM_ATTR predict(uint8_t* d, int mode, const uint8_t* e, bool left, bool top) {
   uint8_t f2_[3 * N + 2], f3_[3 * N + 2];
   uint8_t *f2 = f2_ + N, *f3 = f3_ + N;   // smoothed edge: 2 and 3 points
   switch (mode) {
     case 0: for (int y = 0; y < N; y++) memcpy(d + y * S, e + 1, N); return;
-    case 1: for (int y = 0; y < N; y++) memset(d + y * S, e[-1 - y], N); return;
+    case 1: for (int y = 0; y < N; y++) fillRow(d + y * S, e[-1 - y], N); return;
     case 2: {
       int s = 0;
       if (top) for (int i = 1; i <= N; i++) s += e[i];
       if (left) for (int i = 1; i <= N; i++) s += e[-i];
       const int l2 = N == 4 ? 2 : 3;
       s = top && left ? (s + N) >> (l2 + 1) : top || left ? (s + N / 2) >> l2 : 128;
-      for (int y = 0; y < N; y++) memset(d + y * S, s, N);
+      for (int y = 0; y < N; y++) fillRow(d + y * S, s, N);
       return;
     }
   }
@@ -393,7 +402,7 @@ static void edge4(uint8_t* e, const uint8_t* d, bool top, bool right) {
   else memset(e + 5, d[-S + 3], 4);
 }
 
-static void edge8(uint8_t* e, const uint8_t* d, bool left, bool top, bool corner, bool right) {
+static __attribute__((noinline)) void IRAM_ATTR edge8(uint8_t* e, const uint8_t* d, bool left, bool top, bool corner, bool right) {
   uint8_t raw_[25], *r = raw_ + 8;
   for (int i = 0; i < 8; i++) r[-1 - i] = d[i * S - 1];
   memcpy(r, d - S - 1, 9);
@@ -427,11 +436,11 @@ static void plane(uint8_t* d, int N) {
     for (int x = 0, k = a; x < N; x++, k += b) d[x] = clip8(k >> 5);
 }
 
-static void fill(uint8_t* d, int w, int h, int v) { for (int y = 0; y < h; y++) memset(d + y * S, v, w); }
+static inline __attribute__((always_inline)) void fill(uint8_t* d, int w, int h, int v) { for (int y = 0; y < h; y++) fillRow(d + y * S, v, w); }
 
-static void predict16(uint8_t* d, int mode, bool left, bool top) {
+static __attribute__((noinline)) void IRAM_ATTR predict16(uint8_t* d, int mode, bool left, bool top) {
   if (mode == 0) for (int y = 0; y < 16; y++) memcpy(d + y * S, d - S, 16);
-  else if (mode == 1) for (int y = 0; y < 16; y++) memset(d + y * S, d[y * S - 1], 16);
+  else if (mode == 1) for (int y = 0; y < 16; y++) fillRow(d + y * S, d[y * S - 1], 16);
   else if (mode == 3) plane(d, 16);
   else {
     int s = 0;
@@ -441,9 +450,9 @@ static void predict16(uint8_t* d, int mode, bool left, bool top) {
   }
 }
 
-static void predictC(uint8_t* d, int mode, bool left, bool top) {
+static __attribute__((noinline)) void IRAM_ATTR predictC(uint8_t* d, int mode, bool left, bool top) {
   if (mode == 2) for (int y = 0; y < 8; y++) memcpy(d + y * S, d - S, 8);
-  else if (mode == 1) for (int y = 0; y < 8; y++) memset(d + y * S, d[y * S - 1], 8);
+  else if (mode == 1) for (int y = 0; y < 8; y++) fillRow(d + y * S, d[y * S - 1], 8);
   else if (mode == 3) plane(d, 8);
   else {
     int t[2] = {}, l[2] = {};
@@ -470,7 +479,8 @@ H264Key::~H264Key() {
 }
 
 static void* fastMem(size_t n) {
-  void* p = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) > n + 6000
+  void* p = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) > n + 17000 &&
+            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) > n + 2048
               ? heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : nullptr;
   return p ? p : heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
 }
@@ -574,7 +584,7 @@ bool H264Key::decode(uint8_t* au, size_t len, Out out, void* ctx) {
   return true;
 }
 
-bool H264Key::slice(uint8_t* d, size_t n, Out out, void* octx, int& done, int id) {
+__attribute__((optimize("O2"))) bool IRAM_ATTR H264Key::slice(uint8_t* d, size_t n, Out out, void* octx, int& done, int id) {
   Work& k = *w;
   n = unescape(d, n);
   Bits b(d, n);
@@ -597,6 +607,7 @@ bool H264Key::slice(uint8_t* d, size_t n, Out out, void* octx, int& done, int id
   k.start(d + ((b.pos + 7) >> 3));
   k.lastDelta = 0;
   k.left.slice = -1;
+  static_assert(S % 4 == 0, "aligned prediction rows");
   uint8_t* const Y = k.y + S + 8;
   uint8_t* const CP[2] = { k.u + S + 8, k.v + S + 8 };
   uint8_t* const topC[2] = { topPx + mbW * 16, topPx + mbW * 24 };
