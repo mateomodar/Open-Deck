@@ -185,7 +185,7 @@ void board_fake_touch(int x, int y, uint32_t ms) {
 //   broken frame every few seconds. So bounce buffers stay on, but their refill interrupt
 //   runs on core 0 (the panel is created there), away from the UI on core 1.
 #define USE_BOUNCE   1
-#define DRAW_LINES   16     // LVGL draw buffers (2 x 25 KB internal RAM)
+#define DRAW_LINES   16     // base height for the LVGL draw buffers
 // bounce buffers 2 x 16 KB internal RAM: 7: 10 lines of 800, 7B: 8 lines of 1024 (600 / 8 = 75 blocks)
 static int      bounceLines = 10;
 // 7: 14 MHz = 34 frames/s, less PSRAM load than 16 MHz.
@@ -462,7 +462,9 @@ static void flushCb(lv_display_t* disp, const lv_area_t* a, uint8_t* px) {
   if (x1 <= x2 && y1 <= y2) {
     const uint8_t* src = px + ((size_t)(y1 - a->y1) * srcW + (x1 - a->x1)) * 2;
     copyRect(fbs[back], src, srcW * 2, x1, y1, x2, y2);
-    if (dirtyCount < MAX_DIRTY) dirty[dirtyCount++] = { (int32_t)x1, (int32_t)y1, (int32_t)x2, (int32_t)y2 };
+    if (dirtyCount && dirty[dirtyCount - 1].x1 == x1 && dirty[dirtyCount - 1].x2 == x2 &&
+        dirty[dirtyCount - 1].y2 + 1 == y1) dirty[dirtyCount - 1].y2 = y2;
+    else if (dirtyCount < MAX_DIRTY) dirty[dirtyCount++] = { (int32_t)x1, (int32_t)y1, (int32_t)x2, (int32_t)y2 };
     else dirtyAll = true;
   }
   if (lv_display_flush_is_last(disp)) {
@@ -557,16 +559,18 @@ void board_init() {
   lv_init();
   lv_tick_set_cb(tickCb);
   lv_display_t* disp = lv_display_create(SCREEN_W, SCREEN_H);
-  // 7B: fewer lines of 1024 pixels, same internal RAM as on the 7
-  const size_t bytes = SCREEN_W * (is7B ? DRAW_LINES * 3 / 4 : DRAW_LINES) * 2;
+  // Keep two 12-line buffers on the 7B.
+  const size_t bytes = SCREEN_W * (is7B ? DRAW_LINES * 3 / 4 : DRAW_LINES / 2) * 2;
   void* b1 = heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  void* b2 = heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (!b1 || !b2) {   // fallback: slower, but works
+  // The flush callback copies each strip and signals completion synchronously.
+  // On the 800-wide board leave more internal memory for network DMA.
+  void* b2 = is7B ? heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : nullptr;
+  if (!b1 || (is7B && !b2)) {   // fallback: slower, but works
     Serial.println("Draw buffers: not enough internal RAM, using PSRAM");
     if (b1) heap_caps_free(b1);
     if (b2) heap_caps_free(b2);
     b1 = heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_SPIRAM);
-    b2 = heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_SPIRAM);
+    if (is7B) b2 = heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_SPIRAM);
   }
   lv_display_set_buffers(disp, b1, b2, bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
   void *f0 = nullptr, *f1 = nullptr;

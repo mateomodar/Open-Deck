@@ -23,7 +23,7 @@
 // free for WiFi and the fast drawing buffers - and more printers fit.
 static void* tlsCalloc(size_t n, size_t size) {
   void* p = nullptr;
-  if (n * size >= 256) p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (n * size >= 64) p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!p) p = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   return p;
 }
@@ -116,7 +116,12 @@ void setup() {
   setenv("TZ", g_set.tz, 1);
   tzset();
   WiFi.persistent(false);   // we store the credentials ourselves (fewer flash writes)
+  // Keep network payloads in PSRAM so bursts leave internal DMA memory available.
+  heap_caps_malloc_extmem_enable(64);
   WiFi.mode(WIFI_STA);
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  WiFi.setSleep(false);
   WiFi.setHostname(OTA_HOSTNAME);
   WiFi.setAutoReconnect(true);
   // WiFi log for the serial monitor: why a connection fails (reason codes of the WiFi driver:
