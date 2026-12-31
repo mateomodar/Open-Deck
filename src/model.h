@@ -263,6 +263,7 @@ void     camera_stop();
 // drop: decoder is releasing this buffer. Reply with camera_dropped(true) to take ownership.
 CamState camera_poll(uint16_t*& px, bool& keep, uint16_t*& drop, int& w, int& h, char* msg, size_t n);
 void     camera_dropped(bool retained);
+bool     camera_busy();                                    // view open or worker still releasing buffers
 bool     camera_full();                                    // open in full screen: takes a lot of memory
 
 // ---- history.cpp ----

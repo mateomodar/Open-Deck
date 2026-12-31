@@ -41,6 +41,7 @@
 //  Shared with the UI (LOCK / UNLOCK)
 // ---------------------------------------------------------------------
 static volatile uint32_t camGen = 0;   // changes when a view is opened or closed: the task gives up the old one
+static bool       camWorking = false;  // includes cleanup after camera_stop
 static int        camSlot = -1;        // -1: no view open
 static int        camMaxW, camMaxH;
 static CamState   camState = CAM_LOADING;
@@ -838,7 +839,8 @@ static void camTask(void*) {
     int slot = camSlot;
     memset(&job, 0, sizeof(job));
     job.gen = camGen;
-    if (slot >= 0) {
+    if (slot >= 0 && job.gen != done) {
+      camWorking = true;
       job.slot = slot;
       job.pc = g_slots[slot].cfg;
       job.brand = g_slots[slot].brand;
@@ -848,6 +850,9 @@ static void camTask(void*) {
     if (slot < 0 || job.gen == done) continue;
     done = job.gen;
     runView();
+    LOCK();
+    camWorking = false;
+    UNLOCK();
   }
 }
 
@@ -908,6 +913,13 @@ CamState camera_poll(uint16_t*& px, bool& keep, uint16_t*& drop, int& w, int& h,
   strlcpy(msg, camMsg, n);
   UNLOCK();
   return st;
+}
+
+bool camera_busy() {
+  LOCK();
+  bool busy = camSlot >= 0 || camWorking;
+  UNLOCK();
+  return busy;
 }
 
 bool camera_full() { return camSlot >= 0 && camMaxW > SCREEN_W / 2; }
